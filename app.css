@@ -484,35 +484,6 @@ button.st-card:disabled { cursor: default; }
 .ex-arrow { color: var(--text-3); text-align: center; }
 .ex-row b { min-width: 68px; text-align: right; font: 800 14px var(--num); font-variant-numeric: tabular-nums; }
 
-/* ----- 卓表示（スマホを卓の真ん中に置く。4人それぞれの向きに出す） ----- */
-#tablemode { position: fixed; inset: 0; z-index: 90; overflow: hidden; background: #0b1510; animation: fade .25s ease; }
-:root { --tm-w: min(70vw, 60vh, 340px); --tm-h: calc(var(--tm-w) * .42); --tm-m: 12px; }
-/* 卓表示のあいだのお知らせは、手前の人の札のすぐ上（ほかの札に重ならない所）に出す */
-body.table-open #toast { bottom: calc(var(--tm-m) + env(safe-area-inset-bottom) + var(--tm-h) + 14px); }
-.tm-felt { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, #1f5c42 0%, #153f2e 52%, #0b1f17 100%); }
-.tm-felt::after { content: ""; position: absolute; left: 50%; top: 50%; width: min(34vw, 34vh); height: min(34vw, 34vh); transform: translate(-50%, -50%); border-radius: 22px; border: 1px solid rgba(220,183,102,.26); }
-.tm-seat { position: absolute; left: var(--x); top: var(--y); width: var(--tm-w); height: var(--tm-h); transform: translate(-50%, -50%) rotate(var(--a, 0deg)); transition: left .6s var(--ease), top .6s var(--ease), transform .6s var(--ease); }
-.tm-pos0 { --x: 50%; --y: calc(100% - var(--tm-m) - env(safe-area-inset-bottom) - var(--tm-h) / 2); }
-.tm-pos1 { --x: calc(100% - var(--tm-m) - env(safe-area-inset-right) - var(--tm-h) / 2); --y: 50%; }
-.tm-pos2 { --x: 50%; --y: calc(var(--tm-m) + env(safe-area-inset-top) + var(--tm-h) / 2); }
-.tm-pos3 { --x: calc(var(--tm-m) + env(safe-area-inset-left) + var(--tm-h) / 2); --y: 50%; }
-.tm-card { position: relative; height: 100%; display: flex; align-items: center; gap: calc(var(--tm-h) * .12); padding: 0 calc(var(--tm-h) * .16) 0 calc(var(--tm-h) * .18); overflow: hidden; border-radius: 18px; border: 1px solid rgba(255,255,255,.1); background: rgba(12,14,18,.88); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
-.tm-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--pc); }
-.tm-seat.lead .tm-card { border-color: var(--gold-line); background: linear-gradient(90deg, rgba(220,183,102,.2), rgba(220,183,102,0) 70%), rgba(12,14,18,.92); }
-.tm-rank { flex: none; width: calc(var(--tm-h) * .5); height: calc(var(--tm-h) * .5); display: grid; place-items: center; border-radius: calc(var(--tm-h) * .12); font: 700 calc(var(--tm-h) * .3)/1 var(--serif); background: var(--surface-3); }
-.tm-seat.lead .tm-rank { color: var(--gold-ink); background: var(--gold-grad); }
-.tm-body { flex: 1; min-width: 0; }
-.tm-name { font-size: calc(var(--tm-h) * .17); font-weight: 800; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tm-total { font: 800 calc(var(--tm-h) * .3)/1.1 var(--num); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.tm-last { min-height: 1.2em; font: 600 calc(var(--tm-h) * .115)/1.3 var(--num); font-variant-numeric: tabular-nums; color: var(--text-3); }
-.tm-last.pos { color: rgba(95,209,160,.85); } .tm-last.neg { color: rgba(242,118,107,.85); }
-.tm-center { position: absolute; left: 50%; top: 50%; width: calc(100% - 2 * (var(--tm-m) + var(--tm-h)) - 20px); max-width: 240px; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 10px; text-align: center; }
-.tm-info { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: rgba(243,239,231,.72); }
-.tm-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.tm-btn { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: var(--text); font-size: 12.5px; font-weight: 700; }
-.tm-btn svg { width: 16px; height: 16px; }
-.tm-btn:active { background: rgba(0,0,0,.55); }
-
 @media (max-width: 360px) {
   .app { padding-left: 12px; padding-right: 12px; }
   #banner { margin: 0 -12px; }
@@ -522,7 +493,7 @@ body.table-open #toast { bottom: calc(var(--tm-m) + env(safe-area-inset-bottom) 
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; }
-  .b-row, .sk-in, .tm-seat, #sheet { transition: none !important; }
+  .b-row, .sk-in, #sheet { transition: none !important; }
 }
 
 /* ----- 小さな調整 ----- */

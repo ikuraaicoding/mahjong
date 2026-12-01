@@ -69,7 +69,7 @@ function banner(msg, action) {
 function hideBanner() { const b = $('banner'); if (b) { b.classList.remove('on'); b.dataset.msg = ''; } }
 function bannerMsg() { const b = $('banner'); return b && b.classList.contains('on') ? (b.dataset.msg || '') : ''; }
 
-/* ---------- 前面に出すもの（シート・卓表示）を開いているあいだ、後ろの画面は操作できないようにする ---------- */
+/* ---------- 前面に出すもの（シート）を開いているあいだ、後ろの画面は操作できないようにする ---------- */
 const modal = new Set();
 function setModal(why, on) {
   if (on) modal.add(why); else modal.delete(why);
@@ -217,7 +217,7 @@ function drawQR(text, canvas, cssSize) {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * px, (r + quiet) * px, px, px);
 }
 
-/* ---------- 画面を消さない（共有中・参加中・卓表示） ----------
+/* ---------- 画面を消さない（共有中・参加中） ----------
    why ごとに「消さないでほしい」を持ち、どれか1つでも残っていれば消さない */
 let wakeLock = null, wakeReq = null;
 const wakeWhy = new Set();
@@ -583,95 +583,12 @@ function SeatUI(o) {
   return { show, open, actions, reset() { view = null; shown = null; }, get view() { return view; } };
 }
 
-/* =====================================================================
-   卓表示: スマホを卓の真ん中に置くと、4人それぞれの向きに順位と点数が出る
-   P1 が手前、P2 が右、P3 が向かい、P4 が左（席決めの東・南・西・北の並び）。「回す」で全員の向きをまとめて回せる
-   o = { key: 回した向きを覚えるキー, data(): { names[4], totals[4], last[4] | null, games, empty } }
-===================================================================== */
-function TableView(o) {
-  let el = null, rot = 0, ret = null;
-  const seats = [], angles = [0, 0, 0, 0];
-  try { rot = ((parseInt(localStorage.getItem(o.key), 10) || 0) % 4 + 4) % 4; } catch (e) { /* 覚えられなくても動く */ }
-  function onKey(e) { if (e.key === 'Escape' && el && !sheetK) { e.preventDefault(); close(); } }
-  function open() {
-    if (el) { render(); return; }
-    ret = document.activeElement;
-    const rotIcon = h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
-      h('path', { d: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5' }));
-    el = h('div#tablemode', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '卓表示' },
-      h('div.tm-felt'),
-      h('div.tm-center', null,
-        h('div.tm-info', { id: 'tm-info' }),
-        h('div.tm-btns', null,
-          h('button.tm-btn', { type: 'button', onclick: turn, 'aria-label': '向きを回す' }, rotIcon, h('span', null, '回す')),
-          h('button.tm-btn.tm-x', { type: 'button', onclick: close }, h('span', { 'aria-hidden': 'true' }, '×'), h('span', null, 'とじる')))));
-    for (let p = 0; p < 4; p++) {
-      const s = seats[p] = { root: h('div.tm-seat'), rank: h('div.tm-rank'), name: h('div.tm-name'), last: h('div.tm-last'), total: h('div.tm-total') };
-      s.root.appendChild(h('div.tm-card', { style: { '--pc': PC[p] } }, s.rank, h('div.tm-body', null, s.name, s.total, s.last)));
-      el.appendChild(s.root);
-    }
-    document.body.appendChild(el);
-    document.body.classList.add('table-open');
-    hideToast();
-    setModal('table', true);
-    document.addEventListener('keydown', onKey);
-    wake(true, 'table');
-    place(false);
-    render();
-    try { el.querySelector('.tm-x').focus({ preventScroll: true }); } catch (e) { /* 動きは同じ */ }
-  }
-  function close() {
-    if (!el) return;
-    el.remove(); el = null;
-    document.body.classList.remove('table-open');
-    setModal('table', false);
-    document.removeEventListener('keydown', onKey);
-    wake(false, 'table');
-    restoreFocus(ret); ret = null;
-  }
-  // 人 p の場所: 0 手前 / 1 右 / 2 向かい / 3 左（反時計回り）
-  function place(anim) {
-    for (let p = 0; p < 4; p++) {
-      const pos = ((p - rot) % 4 + 4) % 4;
-      let a = -90 * pos;
-      while (a - angles[p] > 180) a -= 360;   // いまの向きからいちばん近い回り方で動かす
-      while (angles[p] - a > 180) a += 360;
-      angles[p] = a;
-      const r = seats[p].root;
-      if (!anim) r.style.setProperty('transition', 'none');
-      for (let k = 0; k < 4; k++) r.classList.toggle('tm-pos' + k, k === pos);
-      r.style.setProperty('--a', a + 'deg');
-      if (!anim) { void r.offsetHeight; r.style.removeProperty('transition'); }
-    }
-  }
-  function turn() {
-    rot = (rot + 1) % 4;
-    try { localStorage.setItem(o.key, String(rot)); } catch (e) { /* 同上 */ }
-    place(!reduced());
-  }
-  function render() {
-    if (!el) return;
-    const d = o.data();
-    for (let p = 0; p < 4; p++) {
-      const s = seats[p], r = rankOf(d.totals, p);
-      s.rank.textContent = d.empty ? '–' : String(r);
-      s.name.textContent = d.names[p];
-      s.total.textContent = fmtPt1(d.totals[p]); s.total.className = 'tm-total ' + cls(d.totals[p]);
-      s.last.textContent = d.last ? '前回 ' + fmtPt1(d.last[p]) : '';
-      s.last.className = 'tm-last ' + (d.last ? cls(d.last[p]) : '');
-      s.root.classList.toggle('lead', !d.empty && r === 1);
-    }
-    $('tm-info').textContent = d.empty ? 'これから第1試合' : `${d.games}試合を記録`;
-  }
-  return { open, close, render, get isOpen() { return !!el; } };
-}
-
 window.MJUI = {
   h, add, clear, cls, PC, HEX, buzz,
   toast, hideToast, banner, hideBanner, bannerMsg,
   openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
   Board, chart, settle, gameLog, gameTable, standings,
-  entryRows, draftMsg, keypad, entryKey, keyFromEvent, Tabs, SeatUI, TableView
+  entryRows, draftMsg, keypad, entryKey, keyFromEvent, Tabs, SeatUI
 };
 })();

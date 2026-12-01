@@ -12,7 +12,7 @@ const $ = id => document.getElementById(id);
 
 const KEY_MAIN = 'mahjong_v3', KEY_INPUT = 'mahjong_v3_input', KEY_SEG = 'mj_play_seg', KEY_SEAT_HAKU = 'mj_seat_haku';
 const KEY_SHARE = 'mj_share', KEY_NAME = 'mj_online_name', KEY_OLD_HOST = 'mj_online_host';
-const KEY_RANGE = 'mj_stats_range', KEY_EXPORT = 'mj_last_export', KEY_TABLE = 'mj_table_rot';
+const KEY_RANGE = 'mj_stats_range', KEY_EXPORT = 'mj_last_export';
 const SHARE_RESUME_MS = 30 * 60 * 1000;   // 開き直したとき、これより最近まで共有していたら、同じQRのまま自動で再開する
 const DAY = 24 * 3600 * 1000;
 
@@ -212,10 +212,7 @@ function renderBoard(animate) {
   board.render({ names: d.names, totals: d.totals, last: d.last, me: null, empty: d.empty, animate });
   // はじめて使うとき: まず名前を入れてもらう（名前ごとに成績が残るので）
   $('board-hint').hidden = !(d.empty && state.current.names.every(n => n.trim() === ''));
-  table.render();
 }
-// 卓表示（スマホを卓の真ん中に置いて、4人それぞれの向きに出す）
-const table = U.TableView({ key: KEY_TABLE, data: boardData });
 
 /* ---- 入力 ---- */
 function renderEntry() {
@@ -275,7 +272,7 @@ document.addEventListener('keydown', e => {
 
 // パソコンのキーボードでも入力できる（数字・Backspace・Delete・-・↑↓・Enter）
 document.addEventListener('keydown', e => {
-  if (ui.screen !== 'play' || U.sheetKind() || table.isOpen || (e.target.closest && e.target.closest('input, textarea, select'))) return;
+  if (ui.screen !== 'play' || U.sheetKind() || (e.target.closest && e.target.closest('input, textarea, select'))) return;
   if (e.key === 'Enter') {
     if (e.target.closest && e.target.closest('button')) return;
     e.preventDefault();
@@ -1186,7 +1183,7 @@ function toggleLock() {
 ========================================= */
 const ACT = {
   go: a => showScreen(a),
-  openShare, openSeat, openMembers, openTable: () => table.open(),
+  openShare, openSeat, openMembers,
   record: recordGame, cancelEdit, finish: finishSession, discard: discardSession,
   carryPaste: openCarryPaste, carryAdd: () => openCarryEdit(null),
   export: exportData, exportCsv, import: () => $('import-file').click(),

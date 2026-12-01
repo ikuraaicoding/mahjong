@@ -47,9 +47,11 @@ function seatIdx() {
   const hits = [0, 1, 2, 3].filter(i => nameKey(model.names[i]) === k);
   return hits.length === 1 ? hits[0] : null;
 }
-function ruleName(r) {
-  const p = MJ_PRESETS.find(x => x.id !== 'custom' && x.start === r.start && x.ret === r.ret && x.uma.every((u, i) => u === r.uma[i]));
-  return p ? p.name : `${r.start}点持ち・${r.ret}点返し`;
+function ruleName(r) { return ruleLabel(r); }
+// 結果の画像（LINE などで送る）
+function shareImage(m) {
+  if (!m || !m.games.length) { toast('まだ試合がありません'); return; }
+  window.MJImage.openResult({ title: m.title || 'ホストの卓', names: m.names, games: m.games, time: Date.now(), rule: m.rule });
 }
 function saveName() {
   const v = !$('ready-card').hidden ? $('name-ready').value : $('name').value;
@@ -89,7 +91,10 @@ function renderPanes() {
   if (!model.games.length) ps.appendChild(h('div.empty', null, '試合が記録されると、ここに受け渡しの案が出ます'));
   else {
     const entries = settlementEntries(model), n = calcTransfers(entries).length;
-    ps.appendChild(h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''), h('button.pill', { type: 'button', onclick: () => copySettle(model) }, 'コピー')));
+    ps.appendChild(h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''),
+      h('span.pane-acts', null,
+        h('button.pill', { type: 'button', onclick: () => shareImage(model) }, '画像'),
+        h('button.pill', { type: 'button', onclick: () => copySettle(model) }, 'コピー'))));
     ps.appendChild(U.settle(entries));
   }
   $('log-count').textContent = model.games.length ? String(model.games.length) : '';
@@ -239,6 +244,7 @@ function onFin(f) {
     h('label.check', null, h('span', null, 'これからは自動で自分の履歴に保存する'), chk),
     h('div.sheet-actions', null,
       done ? null : h('button.btn.primary', { type: 'button', onclick: () => { const r = saveToHistory(m, m.title || todayTitle()); toast(savedMsg(r), 3600); if (r.ok) U.closeSheet(); } }, '自分の履歴に保存'),
+      h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像で送る'),
       h('button.btn', { type: 'button', onclick: () => copySettle(m) }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, done ? 'とじる' : '保存しない'))
   ]);

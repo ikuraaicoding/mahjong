@@ -40,9 +40,10 @@
   <div class="card">
     <div class="card-head">
       <h2>総合順位</h2>
-      <div class="head-actions"><button type="button" class="pill" data-act="openSeat">席決め</button><button type="button" class="pill" data-act="openMembers">メンバー</button></div>
+      <div class="head-actions"><button type="button" class="pill" data-act="openSeat">席決め</button><button type="button" class="pill" data-act="openMembers">メンバー</button><button type="button" class="pill icon" data-act="openTable" aria-label="卓表示（スマホを卓の真ん中に置いて、全員で見る）" title="卓表示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2"/></svg></button></div>
     </div>
     <div class="board" id="board"></div>
+    <div class="board-hint" id="board-hint" hidden><span>まずはメンバーの名前を入れましょう。名前ごとに成績が残ります。</span><button type="button" class="pill on" data-act="openMembers">名前を入れる</button></div>
   </div>
 
   <div class="card" id="input-panel">
@@ -74,6 +75,8 @@
 <!-- ===== 履歴 ===== -->
 <section id="screen-history" class="screen" aria-label="履歴">
   <div class="page-head"><h1 class="page-title">履歴</h1><span class="page-sub" id="hist-count"></span></div>
+  <div class="search" id="hist-search-wrap" hidden><input type="search" id="hist-search" class="txt" placeholder="名前・対局名・日付でさがす" aria-label="履歴をさがす" autocomplete="off" enterkeyhint="search"></div>
+  <div id="hist-note"></div>
   <div id="hist-list"></div>
 </section>
 
@@ -85,13 +88,18 @@
 
 <!-- ===== 成績 ===== -->
 <section id="screen-stats" class="screen" aria-label="成績">
-  <div class="page-head"><h1 class="page-title">成績</h1></div>
+  <div class="page-head"><h1 class="page-title">成績</h1><span class="page-sub" id="stats-sub"></span></div>
+  <div class="seg range" id="stats-range" role="radiogroup" aria-label="集計する期間">
+    <button type="button" role="radio" data-act="range" data-arg="all" data-range="all">全期間</button>
+    <button type="button" role="radio" data-act="range" data-arg="year" data-range="year">今年</button>
+    <button type="button" role="radio" data-act="range" data-arg="month" data-range="month">今月</button>
+  </div>
   <div class="checks">
     <label class="check"><span>いま対局中の試合も含める</span><input type="checkbox" id="stats-cur" checked></label>
-    <label class="check"><span>繰越ポイント（過去の累計）も含める</span><input type="checkbox" id="stats-carry" checked></label>
+    <label class="check" id="stats-carry-row"><span>繰越ポイント（過去の累計）も含める</span><input type="checkbox" id="stats-carry" checked></label>
   </div>
   <div id="stats-list"></div>
-  <p class="hint">名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p>
+  <p class="hint">名前をタップすると、ポイントの推移や、相手ごとの対戦成績が見られます。名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p>
 </section>
 
 <!-- ===== 設定 ===== -->
@@ -119,7 +127,12 @@
       <label class="field"><span>4位</span><input type="number" id="rule-uma-4" class="numin"></label>
     </div>
     <div class="oka-note" id="oka-note"></div>
-    <p class="hint">変えたルールは、これから記録する試合に使われます。記録済みの試合はそのままです。</p>
+    <div class="grid2 mt">
+      <label class="field"><span>端数（100点の位）</span><select id="rule-round" class="sel"></select></label>
+      <label class="field"><span>同点のとき</span><select id="rule-tie" class="sel"></select></label>
+    </div>
+    <div class="rule-example" id="rule-example"></div>
+    <p class="hint">端数をまるめるときは、終局時の持ち点を1,000点単位にしてから計算します（五捨六入なら 32,500→32,000、32,600→33,000。マイナスの持ち点は絶対値でまるめます）。トップのポイントは、ほかの3人の合計から決まります。<br>「起家に近い人が上」は、メンバーの並び（P1→P4）を起家からの席順として扱います。<br>変えたルールは、これから記録する試合に使われます。記録済みの試合はそのままです。</p>
   </div>
 
   <div class="card">
@@ -144,11 +157,14 @@
   <div class="card">
     <div class="card-head"><h2>バックアップ</h2></div>
     <div class="btn-row">
-      <button type="button" class="btn sm" data-act="export">書き出し</button>
+      <button type="button" class="btn sm gold-line" data-act="export">書き出し</button>
       <button type="button" class="btn sm" data-act="import">読み込み</button>
     </div>
     <input type="file" id="import-file" accept=".json,application/json" hidden>
+    <p class="backup-last" id="backup-last"></p>
     <p class="hint">履歴と対局中のデータをファイルに保存できます。読み込みは今のデータに追加されます（同じ内容の対局は重複しません）。</p>
+    <button type="button" class="btn sm mt" data-act="exportCsv">表計算ソフト用（CSV）に書き出す</button>
+    <p class="hint">1試合を1行にした表です。Excel や Googleスプレッドシートで、自分たちの集計に使えます（読み込みには使えません）。</p>
   </div>
 
   <div class="card">
@@ -176,6 +192,7 @@
 <script src="logic.js"></script>
 <script src="sync.js"></script>
 <script src="ui.js"></script>
+<script src="image.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

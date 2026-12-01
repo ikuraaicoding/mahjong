@@ -8,9 +8,39 @@ const MJ_PRESETS = [
   { id: 'std1030', name: '10-30 (オカあり)', start: 25000, ret: 30000, uma: [30, 10, -10, -30] },
   { id: 'std510',  name: '5-10 (オカあり)',  start: 25000, ret: 30000, uma: [10, 5, -5, -10] },
   { id: 'std1020', name: '10-20 (オカあり)', start: 25000, ret: 30000, uma: [20, 10, -10, -20] },
+  { id: 'flat1030', name: '10-30 (オカなし)', start: 25000, ret: 25000, uma: [30, 10, -10, -30] },
+  { id: 'flat1020', name: '10-20 (オカなし)', start: 25000, ret: 25000, uma: [20, 10, -10, -20] },
   { id: 'flat510', name: '5-10 (オカなし)',  start: 25000, ret: 25000, uma: [10, 5, -5, -10] },
   { id: 'custom',  name: 'カスタム' }
 ];
+
+/* ---------- ルールの追加の決まり（どちらも省略 = これまでどおり） ----------
+   round: 終局時の持ち点を 1,000点単位にまるめてから計算する（マイナスの持ち点は絶対値でまるめる）
+          トップは、ほかの3人の合計から決まる（まるめた端数はトップが引き受ける）
+   tie:   'seat' = 同点のとき、席順（P1→P4。P1 が起家）が前の人を上の順位にする。省略 = 順位点を山分け */
+const ROUND_MODES = [
+  { id: '',     name: 'そのまま（0.1pt単位）' },
+  { id: '56',   name: '五捨六入' },
+  { id: '45',   name: '四捨五入' },
+  { id: 'down', name: '切り捨て' },
+  { id: 'up',   name: '切り上げ' }
+];
+const TIE_MODES = [
+  { id: '',     name: '順位点を山分け' },
+  { id: 'seat', name: '起家に近い人が上' }
+];
+const ROUND_IDS = ['56', '45', 'down', 'up'];
+
+function roundScore(s, mode) {
+  if (ROUND_IDS.indexOf(mode) < 0) return s;
+  const a = Math.abs(s);
+  let r;
+  if (mode === '56') r = Math.floor((a + 400) / 1000) * 1000;        // 100の位が5までは切り捨て、6からは切り上げ
+  else if (mode === '45') r = Math.floor((a + 500) / 1000) * 1000;   // 4までは切り捨て、5からは切り上げ
+  else if (mode === 'down') r = Math.floor(a / 1000) * 1000;
+  else r = Math.ceil(a / 1000) * 1000;
+  return s < 0 ? -r : r;
+}
 
 /* ---------- 数値・表示ヘルパー ---------- */
 function round1(x) { return Math.round(x * 10) / 10; }
@@ -59,9 +89,9 @@ function nameKey(n) {
 }
 
 /* ---------- 順位点つき精算 ----------
-   scores: 4人の持ち点（整数） / rule: { start, ret, uma[4] }
-   オカは (返し点-持ち点)×4 を1位に加算。同点は順位点を平均して分け合う。
-   0.1pt 未満の端数は合計が必ず 0 になるよう 1位 に寄せる。 */
+   scores: 4人の持ち点（整数） / rule: { start, ret, uma[4], round?, tie? }
+   オカは (返し点-持ち点)×4 を1位に加算。同点は順位点を平均して分け合う（tie:'seat' なら席順で上下を決める）。
+   0.1pt 未満の端数（round のときは 1pt 未満）は、合計が必ず 0 になるよう 1位 に寄せる。 */
 function calcRankPoints(scores, rule) {
   const { start, ret, uma } = rule;
   if (!Array.isArray(scores) || scores.length !== 4 || scores.some(s => !Number.isFinite(s))) {
@@ -81,18 +111,24 @@ function calcRankPoints(scores, rule) {
   const rank = [0, 0, 0, 0];
   const avg = [0, 0, 0, 0];
 
-  let pos = 0;
-  while (pos < 4) {
-    let end = pos + 1;
-    while (end < 4 && scores[order[end]] === scores[order[pos]]) end++;
-    let sum = 0;
-    for (let k = pos; k < end; k++) sum += bonus[k];
-    const a = sum / (end - pos);
-    for (let k = pos; k < end; k++) { rank[order[k]] = pos + 1; avg[order[k]] = a; }
-    pos = end;
+  if (rule.tie === 'seat') {
+    // 同点なら P1 に近い人（起家に近い人）が上。順位はかならず 1〜4 に分かれる
+    order.forEach((p, k) => { rank[p] = k + 1; avg[p] = bonus[k]; });
+  } else {
+    let pos = 0;
+    while (pos < 4) {
+      let end = pos + 1;
+      while (end < 4 && scores[order[end]] === scores[order[pos]]) end++;
+      let sum = 0;
+      for (let k = pos; k < end; k++) sum += bonus[k];
+      const a = sum / (end - pos);
+      for (let k = pos; k < end; k++) { rank[order[k]] = pos + 1; avg[order[k]] = a; }
+      pos = end;
+    }
   }
 
-  const tenths = [0, 1, 2, 3].map(i => Math.round((scores[i] - ret) / 100 + avg[i] * 10));
+  const base = scores.map(s => roundScore(s, rule.round));
+  const tenths = [0, 1, 2, 3].map(i => Math.round((base[i] - ret) / 100 + avg[i] * 10));
   const residual = -tenths.reduce((a, b) => a + b, 0);
   tenths[order[0]] += residual;
 
@@ -137,7 +173,16 @@ function draftGame(inputs, rule) {
   }
   const result = calcRankPoints(scores, rule);
   if (!result.ok) return { complete: false, scores, autoIndex, filled: 4, message: result.error };
-  return { complete: true, scores, autoIndex, filled: 4, result };
+  return { complete: true, scores, autoIndex, filled: 4, result, warn: scoreWarning(scores, rule) };
+}
+
+// 記録はできるが、入力ミスかもしれない点数（麻雀の点数はかならず100点単位）
+function scoreWarning(scores, rule) {
+  const odd = [0, 1, 2, 3].filter(i => scores[i] % 100 !== 0);
+  if (odd.length) return { seats: odd, message: '100点単位になっていない点数があります。打ち間違いがないか確かめてね' };
+  const big = [0, 1, 2, 3].filter(i => Math.abs(scores[i]) > rule.start * 4);
+  if (big.length) return { seats: big, message: '点数が大きすぎるかも。打ち間違いがないか確かめてね' };
+  return null;
 }
 
 /* ---------- 受け渡しの組み合わせ ----------
@@ -187,7 +232,32 @@ const isNum = v => typeof v === 'number' && Number.isFinite(v);
 function sanitizeRule(r) {
   if (!r || typeof r !== 'object') return null;
   if (!isNum(r.start) || !isNum(r.ret) || !Array.isArray(r.uma) || r.uma.length !== 4 || !r.uma.every(isNum)) return null;
-  return { start: r.start, ret: r.ret, uma: r.uma.slice() };
+  const out = { start: r.start, ret: r.ret, uma: r.uma.slice() };
+  if (ROUND_IDS.indexOf(r.round) >= 0) out.round = r.round;
+  if (r.tie === 'seat') out.tie = 'seat';
+  return out;
+}
+// 検査ずみのルールの写し（省略されている決まりは書かない）
+function copyRule(r) {
+  const out = { start: r.start, ret: r.ret, uma: r.uma.slice() };
+  if (r.round) out.round = r.round;
+  if (r.tie) out.tie = r.tie;
+  return out;
+}
+// round / tie を使っているか（オンライン同期で、古い版の参加者にもポイントが正しく見えるようにするため）
+function ruleHasExt(r) { return !!(r && (r.round || r.tie)); }
+function presetOf(rule) {
+  return MJ_PRESETS.find(x => x.id !== 'custom' && x.start === rule.start && x.ret === rule.ret && x.uma.every((u, i) => u === rule.uma[i])) || null;
+}
+function umaText(u) { return (u[0] === -u[3] && u[1] === -u[2]) ? `${u[1]}-${u[0]}` : u.join('/'); }
+// 画面に出すルールの名前: 10-30 (オカあり)・五捨六入
+function ruleLabel(rule) {
+  const p = presetOf(rule);
+  let s = p ? p.name : `${umaText(rule.uma)}・${fmtScore(rule.start)}点持ち${fmtScore(rule.ret)}点返し`;
+  const rd = ROUND_MODES.find(m => m.id && m.id === rule.round);
+  if (rd) s += '・' + rd.name;
+  if (rule.tie === 'seat') s += '・同点は起家優先';
+  return s;
 }
 
 function sanitizeGame(g) {
@@ -330,7 +400,7 @@ function parseCarryText(text) {
 function calcStats(sessions, carry) {
   const map = new Map();
   const ensure = (key, name) => {
-    if (!map.has(key)) map.set(key, { key, name, games: 0, total: 0, rankSum: 0, rankCounts: [0, 0, 0, 0], best: -Infinity, worst: Infinity, sessions: new Set(), carryPt: 0, carryGames: 0 });
+    if (!map.has(key)) map.set(key, { key, name, games: 0, total: 0, gameTotal: 0, rankSum: 0, rankCounts: [0, 0, 0, 0], best: -Infinity, worst: Infinity, sessions: new Set(), carryPt: 0, carryGames: 0 });
     return map.get(key);
   };
   (carry || []).forEach(c => {
@@ -342,7 +412,7 @@ function calcStats(sessions, carry) {
       for (let i = 0; i < 4; i++) {
         const key = nameKey(displayName(s.names[i], i));
         const st = ensure(key, displayName(s.names[i], i));
-        st.games++; st.total = round1(st.total + g.pts[i]);
+        st.games++; st.total = round1(st.total + g.pts[i]); st.gameTotal = round1(st.gameTotal + g.pts[i]);
         st.rankSum += g.ranks[i]; st.rankCounts[g.ranks[i] - 1]++;
         st.best = Math.max(st.best, g.pts[i]); st.worst = Math.min(st.worst, g.pts[i]);
         st.sessions.add(s.id);
@@ -353,12 +423,103 @@ function calcStats(sessions, carry) {
     .map(st => ({
       key: st.key, name: st.name, games: st.games, total: st.total, rankCounts: st.rankCounts,
       avgRank: st.games ? st.rankSum / st.games : 0,
+      avgPt: st.games ? st.gameTotal / st.games : 0,
       topRate: st.games ? st.rankCounts[0] / st.games : 0,
+      top2Rate: st.games ? (st.rankCounts[0] + st.rankCounts[1]) / st.games : 0,
       lastRate: st.games ? st.rankCounts[3] / st.games : 0,
       best: st.games ? st.best : null, worst: st.games ? st.worst : null, sessionCount: st.sessions.size,
       carryPt: st.carryPt, carryGames: st.carryGames
     }))
     .sort((a, b) => b.total - a.total || b.games - a.games);
+}
+
+/* ---------- 日時と期間 ---------- */
+// 旧バージョンの日付（"2024/05/03 21:40" など）を読む。読めなければ null
+function parseDateText(t) {
+  const m = /(\d{4})\D(\d{1,2})\D(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?/.exec(String(t == null ? '' : t));
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 12, m[5] ? +m[5] : 0);
+  return isNaN(d.getTime()) ? null : d.getTime();
+}
+// 対局の日時: 終えた時刻 → 最後の試合の時刻 → 始めた時刻 → 旧データの日付。分からなければ null
+function sessionTime(s) {
+  if (isNum(s.endedAt)) return s.endedAt;
+  for (let i = s.games.length - 1; i >= 0; i--) if (isNum(s.games[i].at)) return s.games[i].at;
+  if (isNum(s.startedAt)) return s.startedAt;
+  return parseDateText(s.dateText);
+}
+function gameTime(s, g) { return isNum(g.at) ? g.at : sessionTime(s); }
+// 古い順に並べる（日時の分からない対局は先頭）
+function chronological(sessions) {
+  return sessions.map((s, i) => ({ s, i, t: sessionTime(s) })).sort((a, b) => (a.t || 0) - (b.t || 0) || b.i - a.i).map(x => x.s);
+}
+// 期間 'all' | 'year' | 'month' の範囲 [from, to)。'all' は null
+function rangeBounds(kind, now) {
+  const d = new Date(now == null ? Date.now() : now);
+  if (kind === 'year') return { from: new Date(d.getFullYear(), 0, 1).getTime(), to: new Date(d.getFullYear() + 1, 0, 1).getTime() };
+  if (kind === 'month') return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() };
+  return null;
+}
+// 期間内の試合だけを残した対局の一覧（日時の分からない試合は入れない）
+function sessionsInRange(sessions, range) {
+  if (!range) return sessions;
+  return sessions.map(s => {
+    const games = s.games.filter(g => { const t = gameTime(s, g); return t != null && t >= range.from && t < range.to; });
+    return games.length ? Object.assign({}, s, { games }) : null;
+  }).filter(Boolean);
+}
+
+/* ---------- ひとりの成績のくわしい内容 ----------
+   key: nameKey。対局を古い順にたどって、試合ごとの結果・推移・相手ごとの対戦成績を出す */
+function playerDetail(sessions, key) {
+  const games = [], sess = [], opp = new Map();
+  let streak = 0, topStreak = 0;
+  chronological(sessions).forEach(s => {
+    const seats = [0, 1, 2, 3].filter(i => nameKey(displayName(s.names[i], i)) === key);
+    if (!seats.length || !s.games.length) return;
+    let tot = 0, n = 0;
+    s.games.forEach((g, gi) => seats.forEach(i => {
+      games.push({ pt: g.pts[i], rank: g.ranks[i], score: g.scores ? g.scores[i] : null, t: gameTime(s, g), sid: s.id, n: gi + 1 });
+      tot += g.pts[i]; n++;
+      streak = g.ranks[i] === 1 ? streak + 1 : 0; topStreak = Math.max(topStreak, streak);
+      for (let j = 0; j < 4; j++) {
+        if (j === i) continue;
+        const name = displayName(s.names[j], j), k = nameKey(name);
+        if (k === key) continue;
+        if (!opp.has(k)) opp.set(k, { key: k, name, games: 0, win: 0, lose: 0, draw: 0, diff: 0 });
+        const o = opp.get(k);
+        o.games++; o.diff = round1(o.diff + g.pts[i] - g.pts[j]);
+        if (g.ranks[i] < g.ranks[j]) o.win++; else if (g.ranks[i] > g.ranks[j]) o.lose++; else o.draw++;
+      }
+    }));
+    sess.push({ id: s.id, title: s.title, t: sessionTime(s), total: round1(tot), games: n });
+  });
+  let acc = 0;
+  const series = [0].concat(games.map(x => (acc = round1(acc + x.pt))));
+  const opponents = Array.from(opp.values()).sort((a, b) => b.games - a.games || b.win - a.win);
+  const best = sess.reduce((m, x) => (!m || x.total > m.total ? x : m), null);
+  const worst = sess.reduce((m, x) => (!m || x.total < m.total ? x : m), null);
+  return { games, series, sessions: sess, opponents, topStreak, best, worst };
+}
+
+/* ---------- 表計算ソフト用（CSV） ----------
+   1行 = 1試合。fmtTime(ms) で日時の文字にする。Excel で文字化けしないよう BOM を付ける */
+function csvCell(v, text) {
+  let s = String(v == null ? '' : v);
+  if (text && /^[=+\-@\t\r]/.test(s)) s = "'" + s;   // 名前などが数式として扱われないように
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function buildCsv(sessions, fmtTime) {
+  const head = ['日時', '対局', '試合'];
+  for (let i = 1; i <= 4; i++) head.push('名前' + i, '持ち点' + i, 'pt' + i, '順位' + i);
+  const rows = [head.map(x => csvCell(x))];
+  chronological(sessions).forEach(s => s.games.forEach((g, gi) => {
+    const t = gameTime(s, g);
+    const r = [csvCell(t != null ? fmtTime(t) : s.dateText, true), csvCell(s.title, true), String(gi + 1)];
+    for (let i = 0; i < 4; i++) r.push(csvCell(displayName(s.names[i], i), true), g.scores ? String(g.scores[i]) : '', g.pts[i].toFixed(1), String(g.ranks[i]));
+    rows.push(r);
+  }));
+  return '﻿' + rows.map(r => r.join(',')).join('\r\n') + '\r\n';
 }
 
 /* =========================================

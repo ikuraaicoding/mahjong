@@ -1,7 +1,8 @@
 {
+  "id": "./index.html",
   "name": "麻雀精算",
   "short_name": "麻雀精算",
-  "description": "麻雀の点数計算・精算アプリ",
+  "description": "麻雀の点数計算・精算アプリ。順位点・オカ・端数の計算、受け渡しの精算、成績の集計、みんなのスマホへの共有まで。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -14,5 +15,8 @@
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "ほかの人の卓に参加する", "short_name": "卓に参加", "url": "./online.html", "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }

@@ -6,7 +6,7 @@
 (function () {
 'use strict';
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SVG_TAGS = new Set(['svg', 'line', 'polyline', 'circle', 'text', 'path', 'rect', 'g']);
+const SVG_TAGS = new Set(['svg', 'line', 'polyline', 'polygon', 'circle', 'text', 'path', 'rect', 'g']);
 const PC = ['var(--p1)', 'var(--p2)', 'var(--p3)', 'var(--p4)'];
 const HEX = ['#e5585f', '#4f8fe8', '#e8a13a', '#c46bb6'];   // app.css の --p1〜--p4 と同じ色
 const ROW_H = 58, ROW_GAP = 6;                               // app.css の .b-row / .board と合わせる
@@ -47,13 +47,19 @@ const cls = v => (round1(v) > 0 ? 'pos' : (round1(v) < 0 ? 'neg' : ''));
 const reduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 function buzz() { if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* 対応していない端末 */ } } }
 
-/* ---------- トースト・お知らせ帯 ---------- */
+/* ---------- トースト・お知らせ帯 ----------
+   action = { label, fn } を渡すと「取り消す」などのボタンが付く（そのときは少し長めに出す） */
 let toastT = null;
-function toast(msg, ms) {
+function toast(msg, ms, action) {
   const el = $('toast'); if (!el) return;
-  el.textContent = msg; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
-  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), ms || 2800);
+  clear(el);
+  el.appendChild(h('span.toast-msg', null, msg));
+  if (action) el.appendChild(h('button.toast-act', { type: 'button', onclick: () => { hideToast(); action.fn(); } }, action.label));
+  el.classList.toggle('has-act', !!action);
+  el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(hideToast, ms || (action ? 6500 : 2800));
 }
+function hideToast() { clearTimeout(toastT); const el = $('toast'); if (el) el.classList.remove('on'); }
 function banner(msg, action) {
   const b = $('banner'); if (!b) return;
   clear(b); b.appendChild(h('span', null, msg));
@@ -63,32 +69,98 @@ function banner(msg, action) {
 function hideBanner() { const b = $('banner'); if (b) { b.classList.remove('on'); b.dataset.msg = ''; } }
 function bannerMsg() { const b = $('banner'); return b && b.classList.contains('on') ? (b.dataset.msg || '') : ''; }
 
-/* ---------- 下から出るシート ---------- */
-let sheetK = null, sheetOnClose = null;
+/* ---------- 前面に出すもの（シート）を開いているあいだ、後ろの画面は操作できないようにする ---------- */
+const modal = new Set();
+function setModal(why, on) {
+  if (on) modal.add(why); else modal.delete(why);
+  document.querySelectorAll('.app, .tabbar').forEach(e => { if (modal.size) e.setAttribute('inert', ''); else e.removeAttribute('inert'); });
+}
+// 閉じたあと、開く前に触っていたボタンへフォーカスを戻す（文字の入力欄には戻さない: スマホのキーボードが出てしまう）
+function restoreFocus(el) {
+  if (!el || !el.isConnected || typeof el.focus !== 'function' || (el.closest && el.closest('input, textarea, select'))) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && a.isConnected && !$('sheet').contains(a)) return;
+  try { el.focus({ preventScroll: true }); } catch (e) { /* 戻せなくても動く */ }
+}
+
+/* ---------- 下から出るシート ----------
+   上のつまみを下に引っぱると閉じる。開いたらシートにフォーカスを移し、閉じたら元に戻す */
+let sheetK = null, sheetOnClose = null, sheetReturn = null;
+function grip() {
+  const g = h('div.grip', { 'aria-hidden': 'true' });
+  g.addEventListener('pointerdown', dragStart);
+  return g;
+}
+function labelSheet(s) {
+  const t = s.querySelector('h3');
+  if (t) { t.id = 'sheet-title'; s.setAttribute('aria-labelledby', 'sheet-title'); } else s.removeAttribute('aria-labelledby');
+}
+function focusSheet(s) { s.setAttribute('tabindex', '-1'); try { s.focus({ preventScroll: true }); } catch (e) { /* 動きは同じ */ } }
 function openSheet(kind, nodes, onClose) {
   const prev = sheetOnClose; sheetOnClose = null;
   if (prev) { try { prev(); } catch (e) { /* 続ける */ } }
+  if (!sheetK) sheetReturn = document.activeElement;
   sheetK = kind;
   const s = $('sheet'); clear(s);
-  s.appendChild(h('div.grip'));
+  s.appendChild(grip());
   add(s, nodes);
+  labelSheet(s);
   sheetOnClose = onClose || null;
+  s.classList.remove('dragging', 'leaving'); s.style.removeProperty('transform');
   $('backdrop').classList.add('open'); document.body.classList.add('sheet-open');
+  setModal('sheet', true);
   s.scrollTop = 0;
+  focusSheet(s);
 }
 // 開いているシートの中身だけを描き直す（閉じたときの処理はそのまま）
 function refillSheet(nodes) {
-  const s = $('sheet'), top = s.scrollTop;
-  clear(s); s.appendChild(h('div.grip')); add(s, nodes); s.scrollTop = top;
+  const s = $('sheet'), top = s.scrollTop, had = s.contains(document.activeElement);
+  clear(s); s.appendChild(grip()); add(s, nodes); labelSheet(s); s.scrollTop = top;
+  if (had && !s.contains(document.activeElement)) focusSheet(s);
 }
 function closeSheet() {
+  if (drag) drag = null;
   const f = sheetOnClose; sheetOnClose = null; sheetK = null;
   $('backdrop').classList.remove('open'); document.body.classList.remove('sheet-open');
+  setModal('sheet', false);
+  const r = sheetReturn; sheetReturn = null;
+  restoreFocus(r);
   if (f) { try { f(); } catch (e) { /* 続ける */ } }
 }
 function sheetKind() { return sheetK; }
 $('backdrop').addEventListener('click', e => { if (e.target === $('backdrop')) closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetK) closeSheet(); });
+
+// つまみを引っぱって閉じる
+let drag = null;
+function dragStart(e) {
+  if (!sheetK || (e.button !== undefined && e.button > 0)) return;
+  const now = performance.now();
+  drag = { id: e.pointerId, y0: e.clientY, y: e.clientY, t: now, v: 0, dy: 0 };
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 指を追えなくても動く */ }
+  $('sheet').classList.add('dragging');
+  e.preventDefault();
+}
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const now = performance.now();
+  drag.v = (e.clientY - drag.y) / Math.max(1, now - drag.t); drag.y = e.clientY; drag.t = now;
+  drag.dy = Math.max(0, e.clientY - drag.y0);
+  $('sheet').style.setProperty('transform', 'translateY(' + drag.dy + 'px)');
+});
+function dragEnd(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null;
+  const s = $('sheet');
+  s.classList.remove('dragging');
+  if (d.dy > Math.min(140, s.offsetHeight * 0.32) || (d.dy > 24 && d.v > 0.45)) {
+    s.classList.add('leaving'); s.style.setProperty('transform', 'translateY(105%)');
+    const k = sheetK;
+    setTimeout(() => { if (sheetK === k) closeSheet(); s.classList.remove('leaving'); s.style.removeProperty('transform'); }, reduced() ? 0 : 190);
+  } else s.style.removeProperty('transform');
+}
+document.addEventListener('pointerup', dragEnd);
+document.addEventListener('pointercancel', dragEnd);
 
 // 確認・入力のシート（confirm / prompt の代わり）。OK → true / 入力した文字、やめる → false / null
 // o = { title, body: 文字 | ノード, input: { value, label, max, placeholder }, below: 入力欄の下に出すノード, ok, cancel, danger }
@@ -109,6 +181,8 @@ function ask(o) {
         h('button.btn' + (o.danger ? '.danger' : '.primary'), { type: 'button', onclick: ok }, o.ok || 'OK'),
         o.cancel === false ? null : h('button.link', { type: 'button', onclick: () => closeSheet() }, o.cancel || 'やめる'))
     ], () => fin(inp ? null : false));
+    // マウスとキーボードの端末では、すぐ打てるように入力欄を選んでおく（スマホではキーボードが出てしまうので、しない）
+    if (inp && window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) { try { inp.focus({ preventScroll: true }); inp.select(); } catch (e) { /* 動きは同じ */ } }
   });
 }
 
@@ -143,19 +217,24 @@ function drawQR(text, canvas, cssSize) {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * px, (r + quiet) * px, px, px);
 }
 
-/* ---------- 画面を消さない（共有中・参加中） ---------- */
-let wakeLock = null, wakeWant = false;
-async function wake(on) {
-  wakeWant = !!on;
-  if (!on) { const w = wakeLock; wakeLock = null; if (w) { try { await w.release(); } catch (e) { /* もう外れている */ } } return; }
+/* ---------- 画面を消さない（共有中・参加中） ----------
+   why ごとに「消さないでほしい」を持ち、どれか1つでも残っていれば消さない */
+let wakeLock = null, wakeReq = null;
+const wakeWhy = new Set();
+async function wake(on, why) {
+  why = why || 'main';
+  if (on) wakeWhy.add(why); else wakeWhy.delete(why);
+  if (!wakeWhy.size) { const w = wakeLock; wakeLock = null; if (w) { try { await w.release(); } catch (e) { /* もう外れている */ } } return; }
+  if (wakeLock || wakeReq || !navigator.wakeLock || document.visibilityState !== 'visible') return;
   try {
-    if (navigator.wakeLock && !wakeLock && document.visibilityState === 'visible') {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; });
-    }
-  } catch (e) { /* 使えなくても動く */ }
+    wakeReq = navigator.wakeLock.request('screen');
+    const w = await wakeReq;
+    if (!wakeWhy.size) { try { await w.release(); } catch (e) { /* 同上 */ } return; }
+    wakeLock = w;
+    w.addEventListener('release', () => { if (wakeLock === w) wakeLock = null; });
+  } catch (e) { /* 使えなくても動く */ } finally { wakeReq = null; }
 }
-document.addEventListener('visibilitychange', () => { if (wakeWant && document.visibilityState === 'visible') wake(true); });
+document.addEventListener('visibilitychange', () => { if (wakeWhy.size && document.visibilityState === 'visible') wake(true, Array.from(wakeWhy)[0]); });
 
 /* =====================================================================
    順位ボード: 数字が先にカウントして変わり、ひと呼吸おいて行がゆっくり入れ替わる
@@ -227,17 +306,20 @@ function Board(el) {
 /* =====================================================================
    ポイント推移グラフ
 ===================================================================== */
-function chart(series, names) {
+// opts = { colors: 線の色, labels: false で右端の名前を出さない, area: 線の下を塗る, height, aria, empty }
+function chart(series, names, opts) {
+  opts = opts || {};
+  const colors = opts.colors || HEX, labelsOn = opts.labels !== false;
   const n = series[0].length - 1;
-  if (n < 1) return h('div.empty', null, '試合を記録すると、ここに推移グラフが出ます');
-  const W = 360, H = 200, L = 34, Rm = 66, T = 12, B = 24;
+  if (n < 1) return h('div.empty', null, opts.empty || '試合を記録すると、ここに推移グラフが出ます');
+  const W = 360, H = opts.height || 200, L = 34, Rm = labelsOn ? 66 : 14, T = 12, B = 24;
   let min = 0, max = 0;
   series.forEach(s => s.forEach(v => { if (v < min) min = v; if (v > max) max = v; }));
   if (max - min < 20) { max += 10; min -= 10; }
-  const step = [5, 10, 20, 25, 50, 100, 200, 500].find(s => (max - min) / s <= 5) || 1000;
+  const step = [5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000].find(s => (max - min) / s <= 5) || 10000;
   const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
   const X = i => L + (W - L - Rm) * (i / n), Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-  const svg = h('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': 'ポイント推移グラフ' });
+  const svg = h('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': opts.aria || 'ポイント推移グラフ' });
   for (let v = lo; v <= hi + 1e-9; v += step) {
     const y = Y(v).toFixed(1);
     svg.appendChild(h('line', { x1: L, x2: W - Rm, y1: y, y2: y, class: v === 0 ? 'zero' : 'grid' }));
@@ -245,17 +327,23 @@ function chart(series, names) {
   }
   const xs = Math.max(1, Math.ceil(n / 8));
   for (let i = 0; i <= n; i += xs) svg.appendChild(h('text', { x: X(i).toFixed(1), y: H - 7, 'text-anchor': 'middle' }, String(i)));
-  series.forEach((s, p) => svg.appendChild(h('polyline', {
-    points: s.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' '), fill: 'none', stroke: HEX[p],
-    'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+  const pts = s => s.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1));
+  if (opts.area) series.forEach((s, p) => svg.appendChild(h('polygon', {
+    points: pts(s).concat([X(n).toFixed(1) + ',' + Y(0).toFixed(1), X(0).toFixed(1) + ',' + Y(0).toFixed(1)]).join(' '),
+    fill: colors[p], 'fill-opacity': 0.13, stroke: 'none'
   })));
-  series.forEach((s, p) => svg.appendChild(h('circle', { cx: X(n).toFixed(1), cy: Y(s[n]).toFixed(1), r: 3.6, fill: HEX[p] })));
+  series.forEach((s, p) => svg.appendChild(h('polyline', {
+    points: pts(s).join(' '), fill: 'none', stroke: colors[p],
+    'stroke-width': n > 40 ? 2 : 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+  })));
+  series.forEach((s, p) => svg.appendChild(h('circle', { cx: X(n).toFixed(1), cy: Y(s[n]).toFixed(1), r: 3.6, fill: colors[p] })));
+  if (!labelsOn) return svg;
   // 右端の名前: 重ならないように並べ、上下にはみ出さないようにする
   const labels = series.map((s, p) => ({ p, y: Y(s[n]) })).sort((a, b) => a.y - b.y);
   const GAP = 13, top = T + 4, bottom = H - B;
   labels.forEach((l, k) => { l.y = Math.max(l.y, k ? labels[k - 1].y + GAP : top); });
   for (let k = labels.length - 1; k >= 0; k--) labels[k].y = Math.min(labels[k].y, k < labels.length - 1 ? labels[k + 1].y - GAP : bottom);
-  labels.forEach(l => svg.appendChild(h('text', { x: W - Rm + 9, y: (l.y + 4).toFixed(1), class: 'lbl', style: { fill: HEX[l.p] } }, Array.from(names[l.p]).slice(0, 5).join(''))));
+  labels.forEach(l => svg.appendChild(h('text', { x: W - Rm + 9, y: (l.y + 4).toFixed(1), class: 'lbl', style: { fill: colors[l.p] } }, Array.from(names[l.p]).slice(0, 5).join(''))));
   return svg;
 }
 
@@ -308,20 +396,23 @@ function standings(names, totals) {
 ===================================================================== */
 function entryRows(el, input, d, names, onSelect) {
   clear(el);
+  const warned = new Set(d.complete && d.warn ? d.warn.seats : []);
   for (let i = 0; i < 4; i++) {
     const raw = input.vals[i], isAuto = d.autoIndex === i && raw === '';
     let text = '';
-    if (raw !== '') text = raw === '-' ? '-' : fmtScore(parseInt(raw, 10));
+    if (raw !== '') text = raw === '-' ? '-' : (raw === '-0' ? '-0' : fmtScore(parseInt(raw, 10)));
     else if (isAuto) text = fmtScore(d.scores[i]);
     const res = d.complete ? d.result.players[i] : null;
-    el.appendChild(h('button.e-row', { type: 'button', class: i === input.active ? 'active' : null, style: { '--pc': PC[i] }, 'aria-pressed': i === input.active ? 'true' : 'false', onclick: () => onSelect(i) },
+    const label = `${names[i]}: ${text === '' ? '未入力' : text + '点'}${isAuto ? '（自動で計算）' : ''}${res ? `、${fmtPt1(res.pt)}ポイント、${res.rank}位` : ''}`;
+    el.appendChild(h('button.e-row', { type: 'button', class: [i === input.active ? 'active' : '', warned.has(i) ? 'warn' : ''].join(' '), style: { '--pc': PC[i] }, 'aria-pressed': i === input.active ? 'true' : 'false', 'aria-label': label, onclick: () => onSelect(i) },
       h('span.e-name', null, names[i]),
       h('span.e-score', { class: (text === '' ? 'ph ' : '') + (isAuto ? 'auto' : '') }, text === '' ? '持ち点' : text, isAuto ? h('em', null, '自動') : null),
       h('span.e-res', null, res ? [h('b', { class: cls(res.pt) }, fmtPt1(res.pt)), h('i', null, res.rank + '位')] : null)));
   }
 }
 function draftMsg(el, d, vals, editing) {
-  if (d.complete) { el.className = 'draft-msg ok'; el.textContent = editing ? 'この内容で更新できます' : 'この内容で記録できます'; }
+  if (d.complete && d.warn) { el.className = 'draft-msg warn'; el.textContent = '⚠ ' + d.warn.message; }
+  else if (d.complete) { el.className = 'draft-msg ok'; el.textContent = editing ? 'この内容で更新できます' : 'この内容で記録できます'; }
   else if (!vals.some(v => v !== '')) { el.className = 'draft-msg'; el.textContent = '3人入れると、残りの1人は自動で計算されます'; }
   else { el.className = 'draft-msg' + (d.diff !== undefined ? ' warn' : ''); el.textContent = d.message; }
 }
@@ -366,13 +457,20 @@ function Tabs(nav, key, onChange) {
     cur = name;
     btns.forEach(b => {
       const on = b.dataset.seg === name;
-      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
       const p = $(b.getAttribute('aria-controls')); if (p) p.hidden = !on;
     });
     try { localStorage.setItem(key, name); } catch (e) { /* 同上 */ }
     if (onChange) onChange(name);
   }
   btns.forEach(b => b.addEventListener('click', () => set(b.dataset.seg)));
+  // ← → でタブを移る（キーボード・読み上げ向け）
+  nav.addEventListener('keydown', e => {
+    const i = btns.findIndex(b => b.dataset.seg === cur);
+    const j = { ArrowRight: (i + 1) % btns.length, ArrowLeft: (i + btns.length - 1) % btns.length, Home: 0, End: btns.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault(); e.stopPropagation(); set(btns[j].dataset.seg); btns[j].focus();
+  });
   set(cur);
   return { set, get: () => cur };
 }
@@ -487,7 +585,7 @@ function SeatUI(o) {
 
 window.MJUI = {
   h, add, clear, cls, PC, HEX, buzz,
-  toast, banner, hideBanner, bannerMsg,
+  toast, hideToast, banner, hideBanner, bannerMsg,
   openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
   Board, chart, settle, gameLog, gameTable, standings,

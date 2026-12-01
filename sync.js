@@ -21,9 +21,10 @@ function cleanName(s) {
 function cleanTitle(s) {
   return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 40);
 }
-function cloneRuleSync(r) { return { start: r.start, ret: r.ret, uma: r.uma.slice() }; }
+function cloneRuleSync(r) { return copyRule(r); }
 function sameRule(a, b) {
-  return !!a && !!b && a.start === b.start && a.ret === b.ret && a.uma.length === b.uma.length && a.uma.every((u, i) => u === b.uma[i]);
+  return !!a && !!b && a.start === b.start && a.ret === b.ret && a.uma.length === b.uma.length && a.uma.every((u, i) => u === b.uma[i]) &&
+    (a.round || '') === (b.round || '') && (a.tie || '') === (b.tie || '');
 }
 
 // 通信で受け取るルールの検査（範囲も見る）
@@ -69,6 +70,8 @@ function newModel(rule, names) {
    snap = { t:'snap', e, n, names[4], title, rule, g: [...], rules?: [...] }
    g の1件:  [持ち点×4]                  → rule で計算（ふつうはこれだけ）
             { s:[持ち点×4], u:k }         → rules[k] で計算（途中でルールを変えた試合）
+            { s:[持ち点×4], u:k, p:[pt×4] } → 端数・同点の決まり(round/tie)を使う試合。rules[k] で計算する。
+                                            p は、round/tie を知らない古い版の参加者が、そのまま表示するためのもの
             { p:[pt×4], s?:[持ち点×4] }   → 持ち点が残っていない・ルールが分からない試合は、ptをそのまま */
 function sessionToSnap(session, rule, epoch, n) {
   const rules = [], g = [];
@@ -78,10 +81,11 @@ function sessionToSnap(session, rule, epoch, n) {
     if (sc && r) {
       const built = buildGame(sc, r);
       if (built && built.pts.every((p, i) => toTenths(p) === toTenths(x.pts[i]))) {
-        if (sameRule(r, rule)) { g.push(sc); return; }
+        const ext = ruleHasExt(r);
+        if (!ext && sameRule(r, rule)) { g.push(sc); return; }
         let k = rules.findIndex(y => sameRule(y, r));
         if (k < 0 && rules.length < SYNC_MAX_RULES) { rules.push(cloneRuleSync(r)); k = rules.length - 1; }
-        if (k >= 0) { g.push({ s: sc, u: k }); return; }
+        if (k >= 0) { g.push(ext ? { s: sc, u: k, p: built.pts.map(round1) } : { s: sc, u: k }); return; }
       }
     }
     const o = { p: x.pts.map(round1) };
@@ -117,13 +121,14 @@ function parseSnap(o) {
     let g = null;
     if (Array.isArray(x)) g = buildGame(x, rule, id);
     else if (x && typeof x === 'object') {
-      if (x.p !== undefined) {
+      if (x.u !== undefined) {
+        // ルールが分かる試合は、持ち点から計算し直す（p は古い版のためのものなので使わない）
+        if (Number.isInteger(x.u) && x.u >= 0 && x.u < rules.length) g = buildGame(x.s, rules[x.u], id);
+      } else if (x.p !== undefined) {
         if (validPts(x.p) && (x.s === undefined || validScores(x.s))) {
           const pts = x.p.map(round1);
           g = { id, scores: x.s ? x.s.slice() : null, pts, ranks: gameRanks(pts), rule: null };
         }
-      } else if (Number.isInteger(x.u) && x.u >= 0 && x.u < rules.length) {
-        g = buildGame(x.s, rules[x.u], id);
       }
     }
     if (!g) return null;

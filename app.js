@@ -155,8 +155,8 @@ function showScreen(name) {
   ui.screen = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
   // 点棒モードは、下のタブを消して卓だけにする（画面も消えないようにする）
-  document.body.classList.toggle('tb-mode', name === 'tenbou' || name === 'practice');
-  U.wake(name === 'tenbou' || name === 'practice', 'tenbou');
+  document.body.classList.toggle('tb-mode', name === 'tenbou');
+  U.wake(name === 'tenbou', 'tenbou');
   const tab = name === 'detail' ? 'history' : name;
   document.querySelectorAll('.tab').forEach(t => {
     const on = t.id === 'tab-' + tab;
@@ -169,7 +169,6 @@ function showScreen(name) {
   if (name === 'stats') renderStats();
   if (name === 'settings') renderSettings();
   if (name === 'tenbou') renderTenbou(false);
-  if (name === 'practice') renderPractice(false);
   window.scrollTo(0, 0);
 }
 
@@ -1361,8 +1360,6 @@ function renderTbSetup() {
           guests ? ` いま ${guests}人のスマホがつながっています。` : ' ほかの人のスマホは、右上の「共有」のQRからつなげます（つないでいない人の分は、このスマホが代わりに承諾します）。')
       ] : h('p.hint', null, 'このスマホ1台で、全員のアガリや流局を入れます。')
     ]),
-    h('button.tb-try', { type: 'button', onclick: openPractice },
-      h('b', null, 'ひとりで試す'), h('small', null, '4人のスマホの画面を、このスマホで切りかえながら、申告と承諾の流れを試せます（記録には残りません）'), h('span', { 'aria-hidden': 'true' }, '›')),
     card('席順', h('button.pill', { type: 'button', onclick: openSeat }, '席決め'), [
       MJTenbou.seatTable(S.seats, names, tb.sel, tbSeatTap),
       h('p.hint.center', null, tb.sel >= 0 ? 'もう1人タップすると、席を入れかえます' : '2人をタップすると、席を入れかえます。東の人が起家（最初の親）です。'),
@@ -1415,7 +1412,6 @@ function tbSeatMenu() {
     ['参加者・QR', 'ほかの人のスマホをつなぐ', openShare],
     ['この半荘を記録する', 'いまの点数で終局にする', tbFinishAsk],
     ['ルール・席', null, tbOpenSettings],
-    ['ひとりで試す（練習）', '4人の画面を切りかえて試す。この半荘はそのまま', openPractice],
     ['この半荘をやめる', '記録しない', tbDiscard, true],
     ['対局画面にもどる', null, closeTenbou]
   ];
@@ -1759,130 +1755,11 @@ function tbRemote(id, o) {
 }
 
 /* =========================================
-   ひとりで試す（点棒モードの練習）
-   4人のスマホの画面を、このスマホで切りかえながら、申告と承諾の流れを試す。
-   通信はしない。記録にも残らない（本番の半荘とは別のもの）
-========================================= */
-const pr = { live: null, view: 0, auto: false, timer: null };
-const prSeat = MJTenbou.Seat($('pr-seat'), { names: names4, me: () => (pr.live ? pr.live.seats[pr.view] : -1), act: prAct, host: false, phone: () => true, proxy: () => [], menu: prMenu });
-function openPractice() {
-  if (!tbStartOk(state.rule) || !validRule(state.rule)) { toast('設定のルール（持ち点・ウマ）を直してから試してね', 4000); return; }
-  clearTimeout(pr.timer);
-  // 短く試せるように東風戦。席はメンバーの順（P1 が起家）
-  pr.live = tbNewLive([0, 1, 2, 3], state.rule, Object.assign(tbOpt(tb.prev && tb.prev.opt), { len: 'ton' }), Date.now());
-  pr.view = 0;
-  if (ui.screen === 'practice') renderPractice(false); else showScreen('practice');
-  toast(`いまは ${nm(0)} さんのスマホの画面です。上の名前で切りかえられます`, 4500);
-}
-function closePractice() {
-  clearTimeout(pr.timer);
-  pr.live = null; prSeat.render(null);
-  showScreen(tb.open ? 'tenbou' : 'play');
-}
-function prView(s) { pr.view = s; renderPractice(false); prAutoRun(); }
-const prPending = c => (c && c.st === 'wait' && !(c.any && c.ok.length) ? c.need.filter(s => c.ok.indexOf(s) < 0 && tbClaimers(c).indexOf(s) < 0) : []);
-function renderPractice(anim) {
-  if (ui.screen !== 'practice' || !pr.live) return;
-  const L = pr.live, R = tbRun(L), c = L.claim, me = pr.view, w = s => nm(L.seats[s]);
-  const pend = prPending(c);
-  let hint;
-  if (pend.length && pend.indexOf(me) < 0) {
-    hint = [h('span', null, h('b', null, pend.map(w).join('・')), ` のスマホで承諾します${c.any ? '（だれか1人）' : ''}。`),
-      h('button.pill.on', { type: 'button', onclick: () => prView(pend[0]) }, `${w(pend[0])} の画面へ`)];
-  } else if (pend.length) hint = [h('span', null, 'このスマホに、承諾の画面が出ています。「承諾する」か「ちがう」を押してね。')];
-  else if (R.yame && !R.end && me !== R.dealer) hint = [h('span', null, `オーラスの親（${w(R.dealer)}）はアガリやめにできます。`), h('button.pill.on', { type: 'button', onclick: () => prView(R.dealer) }, `${w(R.dealer)} の画面へ`)];
-  else if (!L.hands.length) hint = [h('span', null, 'アガったつもりで「アガリ」を押してみましょう。払う人の画面に切りかえると、承諾の画面が出ます。')];
-  else hint = [h('span', null, '名前を押すと、その人のスマホの画面になります。')];
-  const chk = h('input', { type: 'checkbox' });
-  chk.checked = pr.auto;
-  chk.addEventListener('change', () => { pr.auto = chk.checked; prAutoRun(); });
-  add(clear($('pr-bar')), [
-    h('div.pr-label', null, 'いま見ているスマホ'),
-    h('div.pr-views', { role: 'radiogroup', 'aria-label': 'どの人のスマホの画面を見るか' }, [0, 1, 2, 3].map(s => h('button', {
-      type: 'button', role: 'radio', class: me === s ? 'on' : null, 'aria-checked': me === s ? 'true' : 'false', style: { '--pc': PC[L.seats[s]] }, onclick: () => prView(s)
-    }, h('i', null, tbWindOf(s, R.dealer)), h('span', null, w(s)), pend.indexOf(s) >= 0 ? h('em', null, '承諾待ち') : null))),
-    h('p.pr-hint', null, hint),
-    h('label.check.pr-auto', null, h('span', null, 'ほかの人は自動で承諾する（自分の席だけ動かす）'), chk)
-  ]);
-  prSeat.render(L, anim);
-}
-// 練習の画面からの入力（いま見ている人がしたことにする）
-function prAct(a) {
-  const L = pr.live; if (!L || a.id !== L.id) return;
-  const seat = pr.view, w = s => nm(L.seats[s]);
-  let msg = '';
-  if (a.x === 'riichi') {
-    if (a.s === seat && a.on !== (L.riichi.indexOf(seat) >= 0)) {
-      L.riichi = a.on ? L.riichi.concat([seat]).sort((x, y) => x - y) : L.riichi.filter(s => s !== seat);
-      if (a.on) { U.buzz(); toast(`${w(seat)} のリーチ（1,000点を供託へ）`); }
-    }
-  } else if (a.x === 'claim') {
-    if (a.b !== L.hands.length) msg = 'ほかの局が先に記録されました';
-    else {
-      const ev = tbEvent(a.ev), r = ev ? tbClaimAdd(L, ev, seat, []) : { ok: false };
-      if (!r.ok) msg = r.why === 'busy' ? 'ほかの人の申告を確認中です' : '入力できませんでした';
-      else if (tbClaimDone(r.c)) { prPush(tbClaimEvent(L)); return; }
-    }
-  } else if (a.x === 'reply') {
-    const r = tbClaimReply(L, a.cid, a.ss, a.ok === true);
-    if (r.ok && r.no) toast(`${w(r.seat)} が「ちがう」を押しました。申告した人の画面に知らせが出ます`, 4000);
-    if (r.ok && r.done) { prPush(tbClaimEvent(L)); return; }
-  } else if (a.x === 'cancel') {
-    if (L.claim && L.claim.id === a.cid && L.claim.st === 'wait') L.claim.st = 'cancel';
-  } else if (a.x === 'pay') {
-    const ev = a.b === L.hands.length ? tbSelfPay(L, tbEvent(a.ev), seat) : null;
-    if (!ev) msg = '入力できませんでした';
-    else { prPush(ev); return; }
-  } else if (a.x === 'yame') { prEnd(); return; }
-  if (msg) toast(msg);
-  renderPractice(false); prAutoRun();
-}
-function prPush(ev) {
-  tbPush(pr.live, ev);
-  U.buzz();
-  renderPractice(true);
-  if (tbRun(pr.live).end) { setTimeout(prEnd, 700); return; }
-  prAutoRun();
-}
-// 練習の半荘が終わった（記録はしない）
-function prEnd() {
-  const L = pr.live; if (!L) return;
-  clearTimeout(pr.timer);
-  const res = tbResult(L, state.rule);
-  if (!res.ok) { toast(res.error, 4000); return; }
-  MJTenbou.openResult({ no: 0, log: tbLogOf(L), game: { scores: res.scores, pts: res.pts, ranks: res.ranks }, names: names4(), me: L.seats[pr.view], meta: '練習なので、記録には残りません。本番では、ここで自動で記録されます', actions: [
-    h('button.btn.primary', { type: 'button', onclick: () => { U.closeSheet(); openPractice(); } }, 'もう一度試す'),
-    h('button.btn', { type: 'button', onclick: () => { U.closeSheet(); closePractice(); } }, '練習をおわる')
-  ] });
-}
-// 「ほかの人は自動で承諾する」: いま見ている人より先に、ほかの払う人が少しして承諾する
-function prAutoRun() {
-  clearTimeout(pr.timer);
-  const L = pr.live, c = L && L.claim;
-  if (!pr.auto || !c) return;
-  const others = prPending(c).filter(s => s !== pr.view);
-  if (!others.length) return;
-  pr.timer = setTimeout(() => {
-    if (pr.live !== L || L.claim !== c || c.st !== 'wait') return;
-    const ss = c.any ? others.slice(0, 1) : others, r = tbClaimReply(L, c.id, ss, true);
-    if (!r.ok) return;
-    toast(`${ss.map(s => nm(L.seats[s])).join('・')} が承諾しました`);
-    if (r.done) prPush(tbClaimEvent(L)); else renderPractice(false);
-  }, 1300);
-}
-function prMenu() {
-  return [
-    ['最初からやり直す', '東1局から', openPractice],
-    ['練習をおわる', null, closePractice]
-  ];
-}
-
-/* =========================================
    ボタン（data-act）と起動
 ========================================= */
 const ACT = {
   go: a => showScreen(a),
-  openShare, openSeat, openMembers, openTenbou, closeTenbou, openPractice, closePractice,
+  openShare, openSeat, openMembers, openTenbou, closeTenbou,
   record: recordGame, cancelEdit, finish: finishSession, discard: discardSession,
   carryPaste: openCarryPaste, carryAdd: () => openCarryEdit(null),
   export: exportData, exportCsv, import: () => $('import-file').click(),

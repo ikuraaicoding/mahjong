@@ -1,5 +1,5 @@
 // 更新を配るときは CACHE_VERSION を上げる
-const CACHE_VERSION = 'mj-v18';
+const CACHE_VERSION = 'mj-v19';
 const FILES = [
   './', './index.html', './app.js', './app.css', './ui.js', './image.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
   './online.html', './online.js', './manifest.json', './icon-192.png', './icon-512.png',

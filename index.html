@@ -124,7 +124,8 @@
     <label class="check" id="stats-carry-row"><span>繰越ポイント（過去の累計）も含める</span><input type="checkbox" id="stats-carry" checked></label>
   </div>
   <div id="stats-list"></div>
-  <p class="hint">名前をタップすると、ポイントの推移や、相手ごとの対戦成績が見られます。名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p>
+  <p class="hint">名前をタップすると、ポイントの推移や、相手ごとの対戦成績が見られます。</p>
+  <details class="fold"><summary>同じ名前のあつかい</summary><p class="hint">名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p></details>
 </section>
 
 <!-- ===== 設定 ===== -->
@@ -157,7 +158,8 @@
       <label class="field"><span>同点のとき</span><select id="rule-tie" class="sel"></select></label>
     </div>
     <div class="rule-example" id="rule-example"></div>
-    <p class="hint">端数をまるめるときは、終局時の持ち点を1,000点単位にしてから計算します（五捨六入なら 32,500→32,000、32,600→33,000。マイナスの持ち点は絶対値でまるめます）。トップのポイントは、ほかの3人の合計から決まります。<br>「起家に近い人が上」は、メンバーの並び（P1→P4）を起家からの席順として扱います。<br>変えたルールは、これから記録する試合に使われます。記録済みの試合はそのままです。</p>
+    <p class="hint">変えたルールは、これから記録する試合に使われます。記録済みの試合はそのままです。</p>
+    <details class="fold"><summary>端数と同点の計算について</summary><p class="hint">端数をまるめるときは、終局時の持ち点を1,000点単位にしてから計算します（五捨六入なら 32,500→32,000、32,600→33,000。マイナスの持ち点は絶対値でまるめます）。トップのポイントは、ほかの3人の合計から決まります。<br>「起家に近い人が上」は、メンバーの並び（P1→P4）を起家からの席順として扱います。</p></details>
   </div>
 
   <div class="card">
@@ -167,7 +169,8 @@
       <button type="button" class="btn sm" data-act="carryPaste">メモから取り込む</button>
       <button type="button" class="btn sm" data-act="carryAdd">1人ずつ追加</button>
     </div>
-    <p class="hint">このアプリを使う前の累計ptを、名前ごとに入れておけます。成績画面の通算ptに足されます（平均順位などは、このアプリで記録した試合だけで計算します）。同じ名前を入れ直すと上書きされます。</p>
+    <p class="hint">このアプリを使う前の累計ptを、名前ごとに入れておけます。成績画面の通算ptに足されます。</p>
+    <details class="fold"><summary>くわしく</summary><p class="hint">平均順位などは、このアプリで記録した試合だけで計算します。同じ名前を入れ直すと上書きされます。</p></details>
   </div>
 
   <div class="card">

@@ -156,7 +156,9 @@ function showScreen(name) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
   // 点棒モードは、下のタブを消して卓だけにする（画面も消えないようにする）
   document.body.classList.toggle('tb-mode', name === 'tenbou');
+  if (name !== 'tenbou') document.body.classList.remove('seat-fill');
   U.wake(name === 'tenbou', 'tenbou');
+  orient(name === 'tenbou');
   const tab = name === 'detail' ? 'history' : name;
   document.querySelectorAll('.tab').forEach(t => {
     const on = t.id === 'tab-' + tab;
@@ -173,6 +175,13 @@ function showScreen(name) {
 }
 
 function renderAll() { renderPlay(false); refreshKnownNames(); }
+// 画面の向き: 点棒モードは横向きにもできる。ほかの画面は縦のまま
+// （向きを決められる端末だけ。ホーム画面に追加した Android など。できない端末では、スマホの向きのまま）
+function orient(free) {
+  const so = screen.orientation;
+  if (!so || typeof so.lock !== 'function') return;
+  try { const p = so.lock(free ? 'any' : 'portrait'); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 決められない端末 */ }
+}
 
 function refreshKnownNames() {
   const set = new Set();
@@ -1288,6 +1297,7 @@ function renderTenbou(anim) {
   const seatView = ui.screen === 'tenbou' && tbSeatOn();
   $('tb-seat').hidden = !seatView;
   $('tb-main').hidden = seatView;
+  document.body.classList.toggle('seat-fill', seatView);   // 自分の画面: 卓を画面いっぱいに、ボタンを下に
   // 自分の画面は、ほかの画面を見ているときも描いておく（承諾の画面は、どこにいても出す）
   tbSeatView.render(tb.live, anim && seatView);
   if (ui.screen !== 'tenbou' || seatView) return;
@@ -1335,6 +1345,11 @@ function tbSetMe(m) {
 }
 
 /* ---- はじめる前: このスマホの画面・席・ルール ---- */
+// このスマホの画面のえらび方の絵: 自分のスマホ / 卓をかこむ4人
+const TB_MODE_ICON = {
+  me: 'M8.5 2.5h7a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM10.5 18.5h3',
+  all: 'M9.5 8.5h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM10.4 4a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M10.4 20a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M2.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M18.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0'
+};
 function tbStartOk(rule) { return Number.isInteger(rule.start) && rule.start >= 1000 && rule.start <= 200000 && rule.start % 100 === 0; }
 function tbGuessMe() {
   if (tb.me >= 0) return tb.me;
@@ -1346,19 +1361,20 @@ function renderTbSetup() {
   if (!tb.setup) tb.setup = { seats: tb.prev.seats.slice(), opt: tbOpt(tb.prev.opt), mode: tb.me >= 0 || (share.room && share.room.peers.size) ? 'me' : 'all', me: tbGuessMe() };
   const S = tb.setup, names = names4(), rule = state.rule, ok = tbStartOk(rule) && (S.mode === 'all' || S.me >= 0);
   const guests = share.room ? share.room.peers.size : 0;
-  add(clear($('tb-main')), [
+  add(clear($('tb-main')), h('div.tb-setup', null, [
     h('div.tb-intro', null,
       h('div.tb-intro-ic', { 'aria-hidden': 'true' }, h('i.stick'), h('i.stick'), h('i.stick')),
-      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。')),
+      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。スマホを横にすると、横向きの画面になります。')),
     card('このスマホの画面', null, [
-      h('div.seg.tb-viewseg', { role: 'radiogroup', 'aria-label': 'このスマホの画面' },
-        [['me', '自分の点数'], ['all', '全員の点数（記録係）']].map(([k, t]) => h('button', { type: 'button', role: 'radio', class: S.mode === k ? 'on' : null, 'aria-checked': S.mode === k ? 'true' : 'false', onclick: () => { S.mode = k; renderTbSetup(); } }, t))),
+      h('div.tb-viewopts.tb-viewseg', { role: 'radiogroup', 'aria-label': 'このスマホの画面' },
+        [['me', '自分の点数', 'それぞれのスマホで、アガリを申告・承諾する', TB_MODE_ICON.me], ['all', '全員の点数', 'この1台で、全員の分を入れる（記録係）', TB_MODE_ICON.all]].map(([k, t, sub, d]) =>
+          h('button.tb-viewopt', { type: 'button', role: 'radio', class: S.mode === k ? 'on' : null, 'aria-checked': S.mode === k ? 'true' : 'false', onclick: () => { S.mode = k; renderTbSetup(); } }, icon(d), h('b', null, t), h('small', null, sub)))),
       S.mode === 'me' ? [
         h('div.tb-sec', null, 'あなたはどの人？'),
         h('div.tb-pick', { role: 'radiogroup', 'aria-label': 'あなた' }, [0, 1, 2, 3].map(i => h('button.tb-pbtn', { type: 'button', role: 'radio', class: S.me === i ? 'on' : null, 'aria-checked': S.me === i ? 'true' : 'false', style: { '--pc': PC[i] }, onclick: () => { S.me = i; renderTbSetup(); } }, h('i', null, `P${i + 1}`), h('span', null, names[i])))),
         h('p.hint', null, 'それぞれのスマホに、自分の点数が大きく出ます。アガった人が自分のスマホで申告して、払う人が「承諾」を押すと点数が動きます。',
           guests ? ` いま ${guests}人のスマホがつながっています。` : ' ほかの人のスマホは、右上の「共有」のQRからつなげます（つないでいない人の分は、このスマホが代わりに承諾します）。')
-      ] : h('p.hint', null, 'このスマホ1台で、全員のアガリや流局を入れます。')
+      ] : null
     ]),
     card('席順', h('button.pill', { type: 'button', onclick: openSeat }, '席決め'), [
       MJTenbou.seatTable(S.seats, names, tb.sel, tbSeatTap),
@@ -1372,7 +1388,7 @@ function renderTbSetup() {
     h('button.btn.primary', { type: 'button', disabled: !ok, onclick: tbStart }, 'この席で始める'),
     !tbStartOk(rule) ? h('p.err', null, '設定のルールの持ち点を、100点単位（1,000〜200,000点）にしてください') : (S.mode === 'me' && S.me < 0 ? h('p.hint.center', null, '「あなたはどの人？」をえらんでください') : null),
     h('button.link', { type: 'button', onclick: closeTenbou }, '対局画面にもどる')
-  ]);
+  ]));
 }
 function tbSeatTap(k) {
   const S = tb.setup; if (!S) return;

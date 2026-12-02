@@ -218,7 +218,8 @@ function buildSettlementText(title, entries) {
 /* =========================================
    対局（セッション）データ
    session = { id, title, startedAt, endedAt, dateText, names[4],
-               games: [{ id, at, scores[4]|null, pts[4], ranks[4], rule|null }] }
+               games: [{ id, at, scores[4]|null, pts[4], ranks[4], rule|null, log? }] }
+   log: 点棒モードで1局ずつ記録した試合だけ（hand.js の tbCleanLog の形）
 ========================================= */
 
 // 1試合の中での順位（同点は同順位）
@@ -267,7 +268,13 @@ function sanitizeGame(g) {
   const scores = (Array.isArray(g.scores) && g.scores.length === 4 && g.scores.every(isNum)) ? g.scores.slice() : null;
   const pts = g.pts.map(round1);
   const ranks = (Array.isArray(g.ranks) && g.ranks.length === 4 && g.ranks.every(r => Number.isInteger(r) && r >= 1 && r <= 4)) ? g.ranks.slice() : gameRanks(pts);
-  return { id: safeId(g.id), at: isNum(g.at) ? g.at : null, scores, pts, ranks, rule: sanitizeRule(g.rule) };
+  const out = { id: safeId(g.id), at: isNum(g.at) ? g.at : null, scores, pts, ranks, rule: sanitizeRule(g.rule) };
+  // 点棒モードで記録した試合は、局ごとの記録も残す（中身は hand.js で検査する）
+  if (g.log !== undefined && g.log !== null) {
+    const log = typeof tbCleanLog === 'function' ? tbCleanLog(g.log) : null;
+    if (log) out.log = log;
+  }
+  return out;
 }
 
 function sanitizeSession(s) {

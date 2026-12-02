@@ -154,6 +154,9 @@ function migrateOnlineHost() {
 function showScreen(name) {
   ui.screen = name;
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
+  // 点棒モードは、下のタブを消して卓だけにする（画面も消えないようにする）
+  document.body.classList.toggle('tb-mode', name === 'tenbou' || name === 'practice');
+  U.wake(name === 'tenbou' || name === 'practice', 'tenbou');
   const tab = name === 'detail' ? 'history' : name;
   document.querySelectorAll('.tab').forEach(t => {
     const on = t.id === 'tab-' + tab;
@@ -165,6 +168,8 @@ function showScreen(name) {
   if (name === 'detail') renderDetail();
   if (name === 'stats') renderStats();
   if (name === 'settings') renderSettings();
+  if (name === 'tenbou') renderTenbou(false);
+  if (name === 'practice') renderPractice(false);
   window.scrollTo(0, 0);
 }
 
@@ -198,6 +203,7 @@ function renderPlay(animate) {
   renderBoard(animate);
   renderEntry();
   renderPanes();
+  renderTbEntry();
 }
 function renderSub() {
   const n = state.current.games.length;
@@ -322,11 +328,14 @@ function renderPanes() {
 
 function openGameSheet(id) {
   const idx = state.current.games.findIndex(g => g.id === id); if (idx < 0) return;
+  const g = state.current.games[idx];
   U.openSheet('game', [
     h('h3', null, `第${idx + 1}試合`),
-    U.gameTable(state.current.games[idx], names4()),
+    U.gameTable(g, names4()),
+    g.log ? [h('div.sheet-sec', null, `点数の動き（点棒モード・${g.log.hands.length}局）`), MJTenbou.miniChart(g.log, names4()),
+      h('button.btn.sm.gold-line.mt', { type: 'button', onclick: () => openMovement(state.current, idx) }, '局ごとの記録・点棒の流れを見る')] : null,
     h('div.sheet-actions', null,
-      h('button.btn.primary', { type: 'button', onclick: () => startEdit(id) }, 'この試合を修正する'),
+      h('button.btn' + (g.log ? '' : '.primary'), { type: 'button', onclick: () => startEdit(id) }, 'この試合を修正する'),
       h('button.btn.danger', { type: 'button', onclick: () => deleteGame(id) }, 'この試合を削除する'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, '閉じる'))
   ]);
@@ -439,6 +448,14 @@ const seatUI = U.SeatUI({
   setMode: haku => { try { localStorage.setItem(KEY_SEAT_HAKU, haku ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ } seatStart(); },
   actions: (v, r) => {
     if (!r) return [h('button.link', { type: 'button', onclick: seatCancel }, 'やめる')];
+    if (ui.screen === 'tenbou' && !tb.live) {
+      // 点棒モードの準備中: メンバーの並びはそのままで、この席順で始められるようにする
+      return [
+        h('button.btn.primary', { type: 'button', onclick: () => { if (!tb.setup) tb.setup = { seats: tb.prev.seats.slice(), opt: tbOpt(tb.prev.opt) }; tb.setup.seats = r.order.slice(); tb.sel = -1; seatClose(); renderTenbou(false); toast('席順を入れました。ルールを確かめて始めてね'); } }, 'この席順で点棒モードを始める'),
+        h('button.btn', { type: 'button', onclick: seatStart }, 'もう一度'),
+        h('button.link', { type: 'button', onclick: seatClose }, 'とじる')
+      ];
+    }
     const can = state.current.games.length === 0, apply = can && !r.order.every((p, k) => p === k);
     return [
       apply ? h('button.btn.primary', { type: 'button', onclick: seatApply }, 'この席順でメンバーを並べる') : h('button.btn.primary', { type: 'button', onclick: seatClose }, 'とじる'),
@@ -476,6 +493,12 @@ function seatApply() {
   const order = r.order;
   state.current.names = order.map(p => state.current.names[p]);
   input.vals = order.map(p => input.vals[p]); input.active = 0; input.editingId = null;
+  // 点棒モード: 途中の半荘は同じ人が同じ席のまま。これから始める半荘は、席決めのとおり（東 = P1）
+  if (tb.live) { tb.live.seats = tb.live.seats.map(p => order.indexOf(p)); tbSave(); }
+  else { tb.prev.seats = [0, 1, 2, 3]; if (tb.setup) tb.setup.seats = [0, 1, 2, 3]; tbStore(); }
+  if (tb.me >= 0) { tb.me = order.indexOf(tb.me); tbStore(); }
+  if (tb.setup && tb.setup.me >= 0) tb.setup.me = order.indexOf(tb.setup.me);
+  Array.from(share.seatOf.keys()).forEach(gid => share.seatOf.set(gid, order.indexOf(share.seatOf.get(gid))));
   seatG.st = 'applied'; seatG.perm = order;
   if (share.room) share.room.bcast(seatToMsg(seatG), true);
   seatG = null; seatUI.reset(); U.closeSheet();
@@ -552,7 +575,7 @@ function renderDetail() {
   const sum = sessionSummary(s);
   const table = h('div.tbl-wrap', null, h('table.tbl', null,
     h('thead', null, h('tr', null, h('th', null, '#'), names.map((n, i) => h('th', { style: { '--pc': PC[i] } }, h('span.dot'), n)))),
-    h('tbody', null, s.games.map((g, idx) => h('tr', null, h('td.g', null, String(idx + 1)),
+    h('tbody', null, s.games.map((g, idx) => h('tr', null, h('td.g', null, g.log ? h('button.tb-gno', { type: 'button', onclick: () => openMovement(s, idx), 'aria-label': `第${idx + 1}試合の点数の動き` }, String(idx + 1)) : String(idx + 1)),
       [0, 1, 2, 3].map(i => h('td', null, h('b', { class: cls(g.pts[i]) }, fmtPt1(g.pts[i])), h('small', null, g.ranks[i] + '位'), g.scores ? h('small', null, fmtScore(g.scores[i])) : null))))),
     h('tfoot', null, h('tr', null, h('td.g', null, '計'), totals.map(t => h('td', { class: cls(t) }, fmtPt1(t)))))));
   add(clear($('detail')), [
@@ -563,6 +586,7 @@ function renderDetail() {
       h('div.s', null, `平均 ${p.games ? p.avgRank.toFixed(2) : '-'}位 ・ ${p.rankCounts.join('-')}`))))),
     card('ポイントの精算', h('button.pill', { type: 'button', onclick: () => copySettlement(s, '無題の対局') }, 'コピー'), U.settle(settlementEntries(s))),
     card('ポイント推移', null, U.chart(cumulativeSeries(s), names)),
+    movementCard(s, names),
     card('試合ごとの結果', null, table),
     h('div.stack', null,
       h('button.btn.primary', { type: 'button', onclick: () => resumeSession(s.id) }, 'この対局を再開する'),
@@ -570,6 +594,17 @@ function renderDetail() {
         h('button.btn.sm', { type: 'button', onclick: () => renameSession(s.id) }, '名前を変える'),
         h('button.btn.sm.danger', { type: 'button', onclick: () => deleteSession(s.id) }, '削除')))
   ]);
+}
+// 点棒モードで記録した試合: 半荘ごとの点数の動き
+function movementCard(s, names) {
+  const logged = s.games.map((g, i) => ({ g, i })).filter(x => x.g.log);
+  if (!logged.length) return null;
+  return card('半荘ごとの点数の動き', h('span.head-note', null, `点棒モード ${logged.length}試合`), h('div.tb-hist', null, logged.map(({ g, i }) => {
+    const top = [0, 1, 2, 3].filter(k => g.ranks[k] === 1).map(k => names[k]).join('・');
+    return h('button.tb-hcard', { type: 'button', onclick: () => openMovement(s, i), 'aria-label': `第${i + 1}試合の点数の動きを見る` },
+      h('div.tb-hc-head', null, h('b', null, `第${i + 1}試合`), h('span', null, `${g.log.hands.length}局 ・ トップ ${top}`), h('span.tb-hc-go', { 'aria-hidden': 'true' }, '›')),
+      MJTenbou.miniChart(g.log, names));
+  })));
 }
 async function renameSession(id) {
   const s = state.archives.find(a => a.id === id); if (!s) return;
@@ -695,6 +730,7 @@ function openPlayer(key) {
       d.topStreak > 1 ? fact('連続トップ', `${d.topStreak}回`) : null,
       d.best && d.sessions.length > 1 ? fact('対局ごとの最高', fmtPt1(d.best.total), sessName(d.best)) : null,
       d.worst && d.sessions.length > 1 ? fact('対局ごとの最低', fmtPt1(d.worst.total), sessName(d.worst)) : null),
+    handStats(src.sessions, key, fact),
     d.opponents.length ? h('div.sheet-sec', null, '対戦成績（同じ卓で、どちらが上の順位だったか）') : null,
     d.opponents.length ? h('div.h2h', null, d.opponents.map(o => {
       const rate = (o.win + o.lose) ? o.win / (o.win + o.lose) : 0.5;
@@ -706,6 +742,27 @@ function openPlayer(key) {
     })) : null,
     h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
   ]);
+}
+
+// 点棒モードで記録した試合から: アガリ率・放銃率・リーチ率・打点など
+function handStats(sessions, key, fact) {
+  const hs = tbPlayerStats(sessions, key);
+  if (!hs.games || !hs.hands) return null;
+  const r = (n, d) => (d ? pct(n / d) : '-'), avg = (sum, n) => (n ? fmtScore(Math.round(sum / n / 100) * 100) : '-');
+  return [
+    h('div.sheet-sec', null, `局の成績（点棒モード ${hs.games}試合・${hs.hands}局）`),
+    h('div.pd-grid', null,
+      fact('アガリ率', r(hs.agari, hs.hands), `${hs.agari}回`),
+      fact('放銃率', r(hs.houju, hs.hands), `${hs.houju}回`),
+      fact('リーチ率', r(hs.riichi, hs.hands), `${hs.riichi}回`),
+      fact('平均打点', avg(hs.winSum, hs.agari), 'アガリ1回あたり'),
+      fact('ツモ率', r(hs.tsumo, hs.agari), 'アガリのうち'),
+      fact('流局テンパイ', r(hs.tenpai, hs.draws), `${hs.draws}回の流局`)),
+    h('div.pd-facts', null,
+      hs.best ? fact('最高のアガリ', fmtScore(hs.best.pts), [hs.best.name, hs.best.t ? fmtDate(hs.best.t).slice(0, 10) : ''].filter(Boolean).join(' ・ ')) : null,
+      fact('平均の放銃', avg(hs.dealSum, hs.houju), hs.houju ? `${hs.houju}回` : 'なし'),
+      hs.yakuman ? fact('役満', `${hs.yakuman}回`, 'おめでとう') : null)
+  ];
 }
 
 /* =========================================
@@ -918,7 +975,8 @@ function importData(ev) {
 ========================================= */
 const share = {
   room: null, starting: false, epoch: 0, n: 0, lastKey: '', editors: new Set(), locked: false,
-  roster: [], net: { up: 0, total: 2 }, tick: null, beat: null, debounce: null, saved: null, fin: null, ruleWarned: false, bigWarned: false
+  roster: [], net: { up: 0, total: 2 }, tick: null, beat: null, debounce: null, saved: null, fin: null, ruleWarned: false, bigWarned: false,
+  tbT: null, liveKey: '', liveBig: false, seatOf: new Map(), tbEnd: null   // seatOf: 参加者(gid) → えらんだメンバー
 };
 const sharing = () => !!share.room;
 function hostName() { try { return cleanName(localStorage.getItem(KEY_NAME) || '') || 'ホスト'; } catch (e) { return 'ホスト'; } }
@@ -938,9 +996,11 @@ async function startShare(saved) {
     return;
   }
   share.starting = false;
-  share.room = room; share.epoch = randInt(2147483647); share.n = 0; share.lastKey = ''; share.fin = null;
+  share.room = room; share.epoch = randInt(2147483647); share.n = 0; share.lastKey = ''; share.liveKey = ''; share.fin = null;
   share.editors = new Set(saved && room.resumed && Array.isArray(saved.editors) ? saved.editors.filter(x => typeof x === 'string') : []);
   share.locked = !!(saved && room.resumed && saved.locked); room.setLocked(share.locked);
+  share.seatOf = new Map(saved && room.resumed && Array.isArray(saved.seats) ? saved.seats.filter(x => Array.isArray(x) && typeof x[0] === 'string' && Number.isInteger(x[1]) && x[1] >= 0 && x[1] <= 3) : []);
+  share.tbEnd = null;
   share.roster = buildRoster();
   clearInterval(share.tick); share.tick = setInterval(shareTick, 6000);
   clearInterval(share.beat); share.beat = setInterval(touchShare, 30000);
@@ -973,7 +1033,7 @@ async function persistShare() {
 }
 function touchShare() {
   if (!share.room || !share.saved) return;
-  try { localStorage.setItem(KEY_SHARE, JSON.stringify({ v: 1, at: Date.now(), room: share.saved, editors: Array.from(share.editors), locked: share.locked })); } catch (e) { /* 同上 */ }
+  try { localStorage.setItem(KEY_SHARE, JSON.stringify({ v: 1, at: Date.now(), room: share.saved, editors: Array.from(share.editors), locked: share.locked, seats: Array.from(share.seatOf.entries()) })); } catch (e) { /* 同上 */ }
 }
 function resumeShare() {
   const s = readJSON(KEY_SHARE);
@@ -1035,6 +1095,8 @@ function shareTick() {
   const room = share.room; if (!room) return;
   broadcastSnap(false, true);
   room.bcast({ t: 'roster', players: share.roster }, false);
+  sendLive(false, null, true);
+  if (share.tbEnd) { if (Date.now() > share.tbEnd.until) share.tbEnd = null; else room.bcast(share.tbEnd.msg, false); }
   if (seatG && seatG.st === 'play') room.bcast(seatToMsg(seatG), false);
   if (share.fin) {
     if (Date.now() > share.fin.until) share.fin = null;
@@ -1042,15 +1104,17 @@ function shareTick() {
   }
 }
 
+// p: 点棒モードでえらんだメンバー（-1 = なし）
 function buildRoster() {
-  const list = [{ id: 0, name: hostName(), ed: true }];
-  if (share.room) share.room.peers.forEach(p => list.push({ id: p.id, name: p.name, ed: share.editors.has(p.gid) }));
+  const list = [{ id: 0, name: hostName(), ed: true, p: tb.me }];
+  if (share.room) share.room.peers.forEach(p => { const m = share.seatOf.get(p.gid); list.push({ id: p.id, name: p.name, ed: share.editors.has(p.gid), p: Number.isInteger(m) ? m : -1 }); });
   return list;
 }
 function pushRoster() {
   share.roster = buildRoster();
   if (share.room) share.room.bcast({ t: 'roster', players: share.roster }, true);
   renderShareBtn(); renderShareSheet();
+  if (tb.live) renderTenbou(false);   // スマホのつながっている人が変わった（代わりに承諾する人も変わる）
 }
 function shareNet(s) {
   share.net = s; renderShareBtn();
@@ -1059,7 +1123,7 @@ function shareNet(s) {
 }
 function shareJoin(p) {
   pushRoster();
-  setTimeout(() => sendSnapTo(p.id), 400);
+  setTimeout(() => { sendSnapTo(p.id); if (tb.live) sendLive(true, p.id, true); }, 400);
   toast(p.returning ? `${p.name} さんがつなぎ直しました` : `${p.name} さんが参加しました`);
   persistShare();
 }
@@ -1072,7 +1136,9 @@ function shareLeave(p, why) {
 function shareMsg(id, o) {
   const room = share.room;
   if (!room || !o || typeof o.t !== 'string') return;
-  if (o.t === 'req') { sendSnapTo(id); if (seatG && seatG.st === 'play') room.sendTo(id, seatToMsg(seatG), true); return; }
+  if (o.t === 'req') { sendSnapTo(id); sendLive(true, id, true); if (seatG && seatG.st === 'play') room.sendTo(id, seatToMsg(seatG), true); return; }
+  if (o.t === 'lact') { tbRemote(id, o); return; }
+  if (o.t === 'iam') { tbIam(id, o.p); return; }
   if (o.t === 'seatpick') { if (seatG && o.id === seatG.id && Number.isInteger(o.k) && seatAutoTile(seatG) < 0) seatPickHost(o.k); return; }
   if (o.t !== 'rec') return;
   const p = room.peers.get(id); if (!p) return;
@@ -1101,16 +1167,19 @@ function shareMsg(id, o) {
 
 /* ---- 共有ボタン・シート ---- */
 function renderShareBtn() {
-  const b = $('share-btn'), lbl = $('share-label');
-  if (!share.room) {
-    b.className = 'share-btn'; lbl.textContent = share.starting ? '準備中…' : '共有';
-    b.setAttribute('aria-label', 'みんなに共有');
-    return;
-  }
-  const guests = share.room.peers.size, down = share.net.up === 0;
-  b.className = 'share-btn ' + (down ? 'warn' : 'on');
-  lbl.textContent = down ? '再接続中' : (guests ? `共有中 ${guests}人` : '共有中');
-  b.setAttribute('aria-label', '共有中。参加者とQRを見る');
+  // 対局画面と点棒モードの、2つの共有ボタン
+  [['share-btn', 'share-label'], ['tb-share-btn', 'tb-share-label']].forEach(([bid, lid]) => {
+    const b = $(bid), lbl = $(lid);
+    if (!share.room) {
+      b.className = 'share-btn'; lbl.textContent = share.starting ? '準備中…' : '共有';
+      b.setAttribute('aria-label', 'みんなに共有');
+      return;
+    }
+    const guests = share.room.peers.size, down = share.net.up === 0;
+    b.className = 'share-btn ' + (down ? 'warn' : 'on');
+    lbl.textContent = down ? '再接続中' : (guests ? `共有中 ${guests}人` : '共有中');
+    b.setAttribute('aria-label', '共有中。参加者とQRを見る');
+  });
 }
 function openShare() { U.openSheet('share', shareNodes()); }
 function renderShareSheet() { if (U.sheetKind() === 'share') U.refillSheet(shareNodes()); }
@@ -1179,11 +1248,641 @@ function toggleLock() {
 }
 
 /* =========================================
+   点棒モード: アガリ・流局を1局ずつ入れて、点数を計算する（計算は hand.js、画面は tenbou.js）
+   ふだんは見えない。対局画面のいちばん下のボタンから開く。
+   このスマホの画面は2つ:
+   - 自分の点数（それぞれのスマホをつないだとき）: 自分の点数が主役。アガった人が自分のスマホで申告して、
+     払う人が承諾すると点数が動く。スマホのない人の分は、このスマホが代わりに承諾する
+   - 全員の点数（記録係）: 1台で全員の局を入れる・前の局を直す
+   終局したら、自動で試合として記録する（局の記録ごと。取り消して続けることもできる）。
+   進行中の半荘は mahjong_live に残す（開き直しても続きから）。
+========================================= */
+const KEY_LIVE = 'mahjong_live';
+const tb = { live: null, open: false, prev: null, setup: null, sel: -1, me: -1, view: 'all' };
+let tbRaw = null;
+const tbTable = MJTenbou.Table($('tb-main'), { names: names4, canEdit: () => true, host: true, act: tbLocal, footer: tbFooter, claimBar: tbClaimBar, segKey: 'mj_tb_seg' });
+const tbSeatView = MJTenbou.Seat($('tb-seat'), { names: names4, me: () => tb.me, act: tbLocalSeat, host: true, phone: s => tbPhones().has(s), proxy: tbProxy, menu: tbSeatMenu });
+const tbMemberOk = m => Number.isInteger(m) && m >= -1 && m <= 3;
+
+function tbLoad() {
+  const d = readJSON(KEY_LIVE), ok = !!(d && d.v === 1);
+  tb.live = ok ? tbCleanLive(d.live) : null;
+  tb.open = ok && d.open === true;
+  tb.prev = ok && d.prev && tbIsSeats(d.prev.seats) ? { seats: d.prev.seats.slice(), opt: tbOpt(d.prev.opt) } : { seats: [0, 1, 2, 3], opt: tbOpt(null) };
+  tb.me = ok && tbMemberOk(d.me) ? d.me : -1;
+  tb.view = ok && d.view === 'me' ? 'me' : 'all';
+  tbRaw = readKey(KEY_LIVE);
+}
+function tbStore() {
+  try { localStorage.setItem(KEY_LIVE, JSON.stringify({ v: 1, live: tb.live, open: tb.open, prev: tb.prev, me: tb.me, view: tb.view })); tbRaw = localStorage.getItem(KEY_LIVE); } catch (e) { /* 残せなくても、この画面では続けられる */ }
+}
+function tbSave() { tbStore(); tbShare(); }
+function tbChanged(anim) { tbSave(); renderTenbou(anim); }
+
+function openTenbou() { tb.open = true; tbStore(); showScreen('tenbou'); }
+function closeTenbou() { tb.open = false; tbStore(); showScreen('play'); }
+const tbSeatOn = () => !!tb.live && tb.me >= 0 && tb.view === 'me';
+function tbSetView(v) { tb.view = v; tbStore(); renderTenbou(false); window.scrollTo(0, 0); }
+
+function renderTenbou(anim) {
+  renderTbEntry();
+  const seatView = ui.screen === 'tenbou' && tbSeatOn();
+  $('tb-seat').hidden = !seatView;
+  $('tb-main').hidden = seatView;
+  // 自分の画面は、ほかの画面を見ているときも描いておく（承諾の画面は、どこにいても出す）
+  tbSeatView.render(tb.live, anim && seatView);
+  if (ui.screen !== 'tenbou' || seatView) return;
+  if (tb.live) { tbTable.render(tb.live, anim); return; }
+  tbTable.render(null);
+  renderTbSetup();
+}
+// 対局画面のいちばん下の入口
+function renderTbEntry() {
+  const L = tb.live;
+  $('tb-entry').classList.toggle('on', !!L);
+  $('tb-entry-title').textContent = L ? '点棒モードにもどる' : '点棒モード';
+  if (!L) { $('tb-entry-sub').textContent = 'アガリを1局ずつ入れると、点数を自動で計算します'; return; }
+  const R = tbRun(L);
+  $('tb-entry-sub').textContent = R.end ? `終局しました（${L.hands.length}局）。結果を記録してください` : `${tbHandName(R.ri, R.hb)} ・ ${L.hands.length}局を記録${L.claim && L.claim.st === 'wait' ? ' ・ 申告を確認中' : ''}`;
+}
+
+/* ---- スマホと席 ---- */
+// スマホがつながっている席（このスマホの席と、席をえらんだ参加者）
+function tbPhones() {
+  const L = tb.live, set = new Set();
+  if (!L) return set;
+  if (tb.me >= 0) set.add(L.seats.indexOf(tb.me));
+  if (share.room) share.room.peers.forEach(p => { const m = share.seatOf.get(p.gid); if (Number.isInteger(m) && m >= 0 && m !== tb.me) set.add(L.seats.indexOf(m)); });
+  return set;
+}
+// このスマホが代わりに承諾する席（スマホがつながっていない人）
+function tbProxy() { const ph = tbPhones(); return [0, 1, 2, 3].filter(s => !ph.has(s)); }
+function tbHostSeat() { return tb.live && tb.me >= 0 ? tb.live.seats.indexOf(tb.me) : -1; }
+function tbPeerSeat(p) { const m = share.seatOf.get(p.gid); return tb.live && Number.isInteger(m) && m >= 0 && m !== tb.me ? tb.live.seats.indexOf(m) : -1; }
+// 参加者が「自分はこの人」と知らせてきた（同じ人をえらんだスマホがあれば、あとから来た人にする）
+function tbIam(id, m) {
+  const room = share.room, p = room && room.peers.get(id);
+  if (!p || !tbMemberOk(m)) return;
+  if (m >= 0 && m === tb.me) { room.sendTo(id, { t: 'iamno', p: m }, true); return; }
+  if (m >= 0) Array.from(share.seatOf.keys()).forEach(gid => { if (share.seatOf.get(gid) === m && gid !== p.gid) share.seatOf.delete(gid); });
+  if (m < 0) share.seatOf.delete(p.gid); else share.seatOf.set(p.gid, m);
+  pushRoster(); touchShare(); renderTenbou(false);
+}
+// このスマホの人を変えた: 同じ人をえらんでいた参加者の席は外す
+function tbSetMe(m) {
+  tb.me = m;
+  if (m >= 0) Array.from(share.seatOf.keys()).forEach(gid => { if (share.seatOf.get(gid) === m) share.seatOf.delete(gid); });
+  if (share.room) { pushRoster(); touchShare(); }
+}
+
+/* ---- はじめる前: このスマホの画面・席・ルール ---- */
+function tbStartOk(rule) { return Number.isInteger(rule.start) && rule.start >= 1000 && rule.start <= 200000 && rule.start % 100 === 0; }
+function tbGuessMe() {
+  if (tb.me >= 0) return tb.me;
+  const k = nameKey(hostName());
+  const hit = [0, 1, 2, 3].filter(i => nameKey(state.current.names[i]) === k && k !== '');
+  return hit.length === 1 ? hit[0] : -1;
+}
+function renderTbSetup() {
+  if (!tb.setup) tb.setup = { seats: tb.prev.seats.slice(), opt: tbOpt(tb.prev.opt), mode: tb.me >= 0 || (share.room && share.room.peers.size) ? 'me' : 'all', me: tbGuessMe() };
+  const S = tb.setup, names = names4(), rule = state.rule, ok = tbStartOk(rule) && (S.mode === 'all' || S.me >= 0);
+  const guests = share.room ? share.room.peers.size : 0;
+  add(clear($('tb-main')), [
+    h('div.tb-intro', null,
+      h('div.tb-intro-ic', { 'aria-hidden': 'true' }, h('i.stick'), h('i.stick'), h('i.stick')),
+      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。')),
+    card('このスマホの画面', null, [
+      h('div.seg.tb-viewseg', { role: 'radiogroup', 'aria-label': 'このスマホの画面' },
+        [['me', '自分の点数'], ['all', '全員の点数（記録係）']].map(([k, t]) => h('button', { type: 'button', role: 'radio', class: S.mode === k ? 'on' : null, 'aria-checked': S.mode === k ? 'true' : 'false', onclick: () => { S.mode = k; renderTbSetup(); } }, t))),
+      S.mode === 'me' ? [
+        h('div.tb-sec', null, 'あなたはどの人？'),
+        h('div.tb-pick', { role: 'radiogroup', 'aria-label': 'あなた' }, [0, 1, 2, 3].map(i => h('button.tb-pbtn', { type: 'button', role: 'radio', class: S.me === i ? 'on' : null, 'aria-checked': S.me === i ? 'true' : 'false', style: { '--pc': PC[i] }, onclick: () => { S.me = i; renderTbSetup(); } }, h('i', null, `P${i + 1}`), h('span', null, names[i])))),
+        h('p.hint', null, 'それぞれのスマホに、自分の点数が大きく出ます。アガった人が自分のスマホで申告して、払う人が「承諾」を押すと点数が動きます。',
+          guests ? ` いま ${guests}人のスマホがつながっています。` : ' ほかの人のスマホは、右上の「共有」のQRからつなげます（つないでいない人の分は、このスマホが代わりに承諾します）。')
+      ] : h('p.hint', null, 'このスマホ1台で、全員のアガリや流局を入れます。')
+    ]),
+    h('button.tb-try', { type: 'button', onclick: openPractice },
+      h('b', null, 'ひとりで試す'), h('small', null, '4人のスマホの画面を、このスマホで切りかえながら、申告と承諾の流れを試せます（記録には残りません）'), h('span', { 'aria-hidden': 'true' }, '›')),
+    card('席順', h('button.pill', { type: 'button', onclick: openSeat }, '席決め'), [
+      MJTenbou.seatTable(S.seats, names, tb.sel, tbSeatTap),
+      h('p.hint.center', null, tb.sel >= 0 ? 'もう1人タップすると、席を入れかえます' : '2人をタップすると、席を入れかえます。東の人が起家（最初の親）です。'),
+      state.current.names.every(n => n.trim() === '') ? h('div.board-hint', null, h('span', null, '名前を入れておくと、成績が名前ごとに残ります。'), h('button.pill.on', { type: 'button', onclick: openMembers }, '名前を入れる')) : null
+    ]),
+    card('ルール', null, [
+      MJTenbou.optRows(S.opt, opt => { S.opt = opt; renderTbSetup(); }),
+      h('p.hint', null, `持ち点 ${fmtScore(rule.start)}点 ・ ${ruleLabel(rule)}（設定のルール）。残った供託は、終局のときトップがもらいます。`)
+    ]),
+    h('button.btn.primary', { type: 'button', disabled: !ok, onclick: tbStart }, 'この席で始める'),
+    !tbStartOk(rule) ? h('p.err', null, '設定のルールの持ち点を、100点単位（1,000〜200,000点）にしてください') : (S.mode === 'me' && S.me < 0 ? h('p.hint.center', null, '「あなたはどの人？」をえらんでください') : null),
+    h('button.link', { type: 'button', onclick: closeTenbou }, '対局画面にもどる')
+  ]);
+}
+function tbSeatTap(k) {
+  const S = tb.setup; if (!S) return;
+  if (tb.sel < 0) tb.sel = k;
+  else if (tb.sel === k) tb.sel = -1;
+  else { const x = S.seats[tb.sel]; S.seats[tb.sel] = S.seats[k]; S.seats[k] = x; tb.sel = -1; U.buzz(); }
+  renderTbSetup();
+}
+function tbStart() {
+  const S = tb.setup, rule = state.rule;
+  if (!S || tb.live || !tbStartOk(rule) || (S.mode === 'me' && S.me < 0)) return;
+  tb.live = tbNewLive(S.seats, rule, S.opt, Date.now());
+  tb.prev = { seats: S.seats.slice(), opt: tbOpt(S.opt) };
+  tbSetMe(S.mode === 'me' ? S.me : -1);
+  tb.view = S.mode === 'me' ? 'me' : 'all';
+  tb.setup = null; tb.sel = -1;
+  tbChanged(false);
+  window.scrollTo(0, 0);
+  toast(`東1局。起家は ${nm(tb.live.seats[0])} さんです`);
+}
+
+/* ---- 全員の画面の下: 記録する・ルール・やめる ---- */
+function tbFooter(L, R) {
+  const n = state.current.games.length + 1;
+  return h('div.tb-foot', null,
+    h('button.btn' + (R.end || R.yame ? '.primary' : '.gold-line'), { type: 'button', disabled: !L.hands.length, onclick: tbFinishAsk }, `この半荘を記録する（第${n}試合）`),
+    h('div.btn-row', null,
+      h('button.btn.sm', { type: 'button', onclick: tbOpenSettings }, 'ルール・席'),
+      tb.me >= 0 ? h('button.btn.sm.gold-line', { type: 'button', onclick: () => tbSetView('me') }, '自分の画面へ') : h('button.btn.sm', { type: 'button', onclick: closeTenbou }, '対局画面へ')),
+    h('button.link.danger', { type: 'button', onclick: tbDiscard }, 'この半荘をやめる（記録しない）'),
+    h('p.hint.center', null, `${tbOptText(L.opt)} ・ ${fmtScore(L.start)}点持ち${L.noAuto ? ' ・ 終局しても自動では記録しません' : ''}`));
+}
+// 自分の画面のメニュー（ホストだけのもの）
+function tbSeatMenu() {
+  return [
+    ['全員の画面（記録係）', 'スマホのない人のアガリを入れる・前の局を直す', () => tbSetView('all')],
+    ['参加者・QR', 'ほかの人のスマホをつなぐ', openShare],
+    ['この半荘を記録する', 'いまの点数で終局にする', tbFinishAsk],
+    ['ルール・席', null, tbOpenSettings],
+    ['ひとりで試す（練習）', '4人の画面を切りかえて試す。この半荘はそのまま', openPractice],
+    ['この半荘をやめる', '記録しない', tbDiscard, true],
+    ['対局画面にもどる', null, closeTenbou]
+  ];
+}
+function tbOpenSettings() {
+  const L = tb.live; if (!L) return;
+  let sel = -1;
+  const tap = k => {
+    if (tb.live !== L) return;
+    if (L.hands.length) { toast('局を記録したあとは、席を入れかえられません'); return; }
+    if (sel < 0) sel = k; else if (sel === k) sel = -1;
+    else { const x = L.seats[sel]; L.seats[sel] = L.seats[k]; L.seats[k] = x; sel = -1; tbChanged(false); }
+    U.refillSheet(nodes());
+  };
+  const nodes = () => [
+    h('h3', null, 'ルール・席'),
+    MJTenbou.optRows(L.opt, opt => { if (tb.live !== L) return; L.opt = tbOpt(opt); tbChanged(false); U.refillSheet(nodes()); }),
+    h('p.hint', null, 'ルールを変えると、これまでの局も新しいルールで計算し直します。'),
+    h('div.sheet-sec', null, '席順'),
+    MJTenbou.seatTable(L.seats, names4(), sel, tap),
+    h('p.hint.center', null, L.hands.length ? '局を記録したあとは、席を入れかえられません。' : '2人をタップすると、席を入れかえます。'),
+    h('div.sheet-sec', null, 'このスマホの人'),
+    h('div.tb-pick', { role: 'radiogroup', 'aria-label': 'このスマホの人' }, [0, 1, 2, 3].map(i => h('button.tb-pbtn', { type: 'button', role: 'radio', class: tb.me === i ? 'on' : null, 'aria-checked': tb.me === i ? 'true' : 'false', style: { '--pc': PC[i] },
+      onclick: () => { tbSetMe(tb.me === i ? -1 : i); if (tb.me < 0) tb.view = 'all'; tbChanged(false); U.refillSheet(nodes()); } }, h('i', null, `P${i + 1}`), h('span', null, nm(i))))),
+    h('p.hint', null, tb.me >= 0 ? 'もう一度押すと、記録係だけになります。' : 'えらぶと、このスマホに「自分の点数」の画面が出ます。'),
+    h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
+  ];
+  U.openSheet('tb-set', nodes());
+}
+async function tbDiscard() {
+  const L = tb.live; if (!L) return;
+  if (L.hands.length && !await U.ask({ title: 'この半荘をやめる', body: `記録した${L.hands.length}局は消えます（試合としては記録されません）。`, ok: 'やめる', danger: true })) return;
+  if (tb.live !== L) return;
+  tb.live = null; tb.setup = { seats: L.seats.slice(), opt: tbOpt(L.opt), mode: tb.me >= 0 ? 'me' : 'all', me: tb.me }; tb.sel = -1;
+  tbChanged(false);
+  offerUndo('半荘をやめました', () => {
+    if (tb.live) { toast('新しい半荘を始めたので、元に戻せません'); return; }
+    tb.live = L; tbChanged(false); toast('半荘を元に戻しました');
+  });
+}
+
+/* ---- 全員の画面からの入力（この端末から・入力を許可した参加者から）。peer は参加者（この端末なら null） ---- */
+function tbLocal(a) {
+  if (a.x === 'del') { tbDelete(a); return; }
+  const r = tbApply(a, null);
+  if (!r.ok && r.msg) toast(r.msg, 3500);
+}
+const tbBy = peer => (peer ? `${peer.name} さんが` : '');
+function tbApply(a, peer) {
+  const L = tb.live;
+  if (!L) return { ok: false, why: 'nolive', msg: '点棒モードの半荘がありません' };
+  if (a.id !== L.id || a.b !== L.hands.length) return { ok: false, why: 'stale', msg: '画面が古くなっていました。もう一度入れてね' };
+  if (a.x === 'hand') {
+    const ev = tbEvent(a.ev);
+    if (!ev) return { ok: false, why: 'bad', msg: '入力が正しくありません' };
+    if (L.hands.length >= TB_MAX_HANDS) return { ok: false, why: 'full', msg: 'これ以上は記録できません。この半荘を記録してください' };
+    tbAddHand(ev, peer);
+    return { ok: true };
+  }
+  if (a.x === 'riichi') {
+    if (!tbIsSeat(a.s) || typeof a.on !== 'boolean') return { ok: false, why: 'bad' };
+    const has = L.riichi.indexOf(a.s) >= 0;
+    if (a.on === has) return { ok: true };
+    const sc = tbNow(L, tbRun(L)).scores[a.s];
+    L.riichi = a.on ? L.riichi.concat([a.s]).sort((x, y) => x - y) : L.riichi.filter(s => s !== a.s);
+    tbChanged(false);
+    if (a.on) { U.buzz(); toast(`${nm(L.seats[a.s])} さんのリーチ（1,000点を供託へ）${sc < 1000 ? '。持ち点が1,000点ありません' : ''}`); }
+    return { ok: true };
+  }
+  if (a.x === 'undo') {
+    if (!L.hands.length) return { ok: false, why: 'bad' };
+    const R0 = tbRun(L), st = R0.steps[R0.steps.length - 1], ev = L.hands.pop(), pend = L.riichi.slice();
+    if (ev.k !== 'move') L.riichi = (ev.r || []).slice();   // その局のリーチは、まだかかっている
+    L.claim = null;
+    tbChanged(true);
+    offerUndo(`${tbBy(peer)}${ev.k === 'move' ? '点棒の受け渡し' : tbHandName(st.ri, st.hb)}を取り消しました`, () => {
+      if (tb.live !== L || L.hands.length !== R0.steps.length - 1) { toast('そのあとに局が増えたので、元に戻せません'); return; }
+      L.hands.push(ev); L.riichi = pend; tbChanged(true); toast('もとに戻しました');
+    });
+    return { ok: true };
+  }
+  if (a.x === 'edit') {
+    const ev = tbEvent(a.ev);
+    if (!ev || !Number.isInteger(a.i) || a.i < 0 || a.i >= L.hands.length) return { ok: false, why: 'bad', msg: '入力が正しくありません' };
+    const st = tbRun(L).steps[a.i], old = L.hands[a.i];
+    L.hands[a.i] = ev;
+    tbChanged(true);
+    offerUndo(`${tbBy(peer)}${tbHandName(st.ri, st.hb)}を直しました`, () => {
+      if (tb.live !== L || L.hands[a.i] !== ev) return;
+      L.hands[a.i] = old; tbChanged(true); toast('もとに戻しました');
+    });
+    return { ok: true };
+  }
+  return { ok: false, why: 'bad' };
+}
+// 局をひとつ記録する（全員の画面から・承諾がそろった申告・自分から払うもの）。終局したら、そのまま試合として記録する
+function tbAddHand(ev, peer) {
+  const L = tb.live;
+  const R0 = tbRun(L), label = ev.k === 'move' ? '点棒の受け渡し' : tbHandName(R0.ri, R0.hb), pend = L.riichi.slice();
+  tbPush(L, ev);
+  const R1 = tbRun(L), st = R1.steps[R1.steps.length - 1];
+  tbChanged(true); U.buzz();
+  if (R1.end && !L.noAuto) { tbAutoRecord(); return; }
+  offerUndo(`${tbBy(peer)}${label}: ${tbStepTitle(st, s => nm(L.seats[s]))}`, () => {
+    if (tb.live !== L || L.hands[L.hands.length - 1] !== ev) { toast('そのあとに局が増えたので、取り消せません'); return; }
+    L.hands.pop(); L.riichi = pend; tbChanged(true); toast('記録を取り消しました');
+  });
+}
+async function tbDelete(a) {
+  const L = tb.live; if (!L || a.id !== L.id || !Number.isInteger(a.i) || a.i < 0 || a.i >= L.hands.length) return;
+  const st = tbRun(L).steps[a.i], ev = L.hands[a.i];
+  const label = ev.k === 'move' ? '点棒の受け渡し' : tbHandName(st.ri, st.hb);
+  const later = L.hands.length - 1 - a.i;
+  if (!await U.ask({ title: `${label}を消す`, body: later ? `この局を消して、あとの${later}局の親・本場・点数を計算し直します。` : 'この局を消します。', ok: '消す', danger: true })) return;
+  if (tb.live !== L || L.hands[a.i] !== ev) return;
+  L.hands.splice(a.i, 1);
+  if (a.i === L.hands.length && ev.k !== 'move') L.riichi = (ev.r || []).slice();
+  L.claim = null;
+  tbChanged(true);
+  offerUndo(`${label}を消しました`, () => {
+    if (tb.live !== L) return;
+    L.hands.splice(Math.min(a.i, L.hands.length), 0, ev); tbChanged(true); toast('もとに戻しました');
+  });
+}
+
+/* ---- それぞれのスマホから: 申告・承諾・リーチ・自分から払う・アガリやめ ----
+   peer は参加者（このスマホなら null）。このスマホは、スマホのない人の分も承諾できる */
+function tbLocalSeat(a) {
+  const r = tbSeatAct(a, null);
+  if (!r.ok && r.msg) toast(r.msg, 3800);
+}
+const TB_SEAT_ACTS = ['claim', 'reply', 'cancel', 'pay', 'yame'];
+function tbSeatAct(a, peer) {
+  const L = tb.live;
+  if (!L) return { ok: false, why: 'nolive', msg: '点棒モードの半荘がありません' };
+  if (a.id !== L.id) return { ok: false, why: 'stale', msg: '画面が古くなっていました。もう一度やってね' };
+  const seat = peer ? tbPeerSeat(peer) : tbHostSeat();
+  if (a.x === 'riichi') {
+    if (peer && a.s !== seat) return { ok: false, why: 'noperm', msg: '自分のリーチだけ入れられます' };
+    return tbApply({ x: 'riichi', id: a.id, b: a.b, s: a.s, on: a.on }, peer);
+  }
+  const c = L.claim;
+  if (a.x === 'reply') {
+    const allowed = peer ? [seat] : [seat].concat(tbProxy());
+    const r = tbClaimReply(L, a.cid, (Array.isArray(a.ss) ? a.ss : []).filter(s => allowed.indexOf(s) >= 0), a.ok === true);
+    if (!r.ok) return { ok: false, why: r.why, msg: r.why === 'stale' ? 'この申告は、もう終わっています' : '承諾できる人ではありません' };
+    if (r.no) {
+      tbChanged(false);
+      toast(`${nm(L.seats[r.seat])} さんが「ちがう」を押しました（${MJTenbou.claimTitle(c, s => nm(L.seats[s]))}）`, 4000);
+      return { ok: true };
+    }
+    if (r.done) tbFinalize(peer); else tbChanged(false);
+    return { ok: true };
+  }
+  if (a.x === 'cancel') {
+    if (!c || c.id !== a.cid || c.st !== 'wait') return { ok: true };
+    if (peer && tbClaimers(c).indexOf(seat) < 0) return { ok: false, why: 'noperm' };
+    c.st = 'cancel'; tbChanged(false);
+    return { ok: true };
+  }
+  // ここから下は、局の数が同じときだけ
+  if (a.b !== L.hands.length) return { ok: false, why: 'stale', msg: 'ほかの局が先に記録されました。画面を確かめてね' };
+  if (seat < 0) return { ok: false, why: 'noseat', msg: '自分の席をえらんでください' };
+  if (a.x === 'claim') {
+    const ev = tbEvent(a.ev);
+    if (!ev || ['ron', 'tsumo', 'draw', 'abort'].indexOf(ev.k) < 0) return { ok: false, why: 'bad', msg: '申告の中身が正しくありません' };
+    if ((ev.k === 'ron' && (ev.w.length !== 1 || ev.w[0] !== seat)) || (ev.k === 'tsumo' && ev.w !== seat)) return { ok: false, why: 'noperm', msg: '自分のアガリだけ申告できます' };
+    return tbClaim(ev, seat, peer);
+  }
+  if (a.x === 'pay') {
+    const ev = tbSelfPay(L, tbEvent(a.ev), seat);
+    if (!ev) return { ok: false, why: 'bad', msg: '自分から払うものだけ入れられます' };
+    if (c && c.st === 'wait' && c.b === L.hands.length) return { ok: false, why: 'busy', msg: '申告を確認中です。少し待ってね' };
+    tbAddHand(ev, peer);
+    return { ok: true };
+  }
+  if (a.x === 'yame') {
+    const R = tbRun(L);
+    if (!R.yame || (peer && seat !== R.dealer)) return { ok: false, why: 'bad', msg: 'いまはアガリやめにできません' };
+    const r = tbRecord();
+    if (!r.ok) return { ok: false, why: 'rule', msg: r.msg };
+    tbAnnounce(r); tbDoneSheet(r);
+    return { ok: true };
+  }
+  return { ok: false, why: 'bad' };
+}
+// 申告を受けつける。払う人のスマホに承諾の画面が出る（スマホのない人の分は、このスマホが代わりに承諾する）
+function tbClaim(ev, by, peer) {
+  const L = tb.live;
+  // このスマホからの申告なら、スマホのない人の分はそのまま承諾したことにする
+  const r = tbClaimAdd(L, ev, by, peer ? [] : tbProxy());
+  if (!r.ok) return { ok: false, why: r.why, msg: r.why === 'busy' ? 'ほかの人の申告を確認中です。少し待ってね' : 'これ以上は記録できません。この半荘を記録してください' };
+  if (tbClaimDone(r.c)) tbFinalize(peer); else tbChanged(false);
+  return { ok: true };
+}
+// 承諾がそろった申告を、局の結果として記録する
+function tbFinalize(peer) {
+  const L = tb.live, c = L && L.claim;
+  if (!c || !tbClaimDone(c)) return;
+  if (c.b !== L.hands.length) { L.claim = null; tbChanged(false); return; }
+  tbAddHand(tbClaimEvent(L), peer && c.by === tbPeerSeat(peer) ? peer : null);
+}
+// 全員の画面: 確認中の申告（代わりに承諾・取り消し）
+function tbClaimBar(L) {
+  const c = L.claim, w = s => nm(L.seats[s]);
+  return h('div.tb-claim', { role: 'status' },
+    h('span', null, h('b', null, MJTenbou.claimTitle(c, w)), ' ・ ', c.any ? 'だれか1人の確認待ち' : c.need.map(s => w(s) + (c.ok.indexOf(s) >= 0 ? ' ✓' : ' …')).join('・')),
+    h('span.tb-claim-acts', null,
+      h('button.pill.on', { type: 'button', onclick: () => { const x = tb.live && tb.live.claim; if (!x || x.id !== c.id || x.st !== 'wait') return; x.ok = x.any ? [x.need[0]] : x.need.slice(); tbFinalize(null); } }, '代わりに承諾'),
+      h('button.pill', { type: 'button', onclick: () => { const x = tb.live && tb.live.claim; if (x && x.id === c.id && x.st === 'wait') { x.st = 'cancel'; tbChanged(false); } } }, '取り消す')));
+}
+
+/* ---- 半荘を試合として記録する ---- */
+function tbRecord() {
+  const L = tb.live;
+  if (!L) return { ok: false, why: 'nolive', msg: '点棒モードの半荘がありません' };
+  const rule = state.rule;
+  if (!validRule(rule)) return { ok: false, why: 'rule', msg: 'ルールの設定（ウマの合計など）を直してから記録してください' };
+  const res = tbResult(L, rule);
+  if (!res.ok) return { ok: false, why: 'rule', msg: res.error };
+  const game = { id: newId(), at: Date.now(), scores: res.scores, pts: res.pts, ranks: res.ranks, rule: cloneRule(rule), log: tbLogOf(L) };
+  state.current.games.push(game);
+  tb.prev = { seats: L.seats.slice(), opt: tbOpt(L.opt) };
+  tb.live = null; tb.setup = null; tb.sel = -1;
+  save(); tbSave(); refreshKnownNames(); U.buzz();
+  renderSub(); renderBoard(false); renderEntry(); renderPanes(); renderTenbou(false);
+  return { ok: true, n: state.current.games.length, game, old: L };
+}
+// 終局したので、自動で記録した
+function tbAutoRecord() {
+  const r = tbRecord();
+  if (!r.ok) { toast(r.msg || '記録できませんでした', 4500); return; }
+  tbAnnounce(r); tbDoneSheet(r);
+}
+function tbUnrecord(game, old) {
+  const k = state.current.games.findIndex(g => g.id === game.id);
+  if (k < 0 || tb.live) { toast('新しい半荘を始めたので、元に戻せません'); return; }
+  state.current.games.splice(k, 1);
+  old.noAuto = true;   // 続けるときは、終局しても自動では記録しない
+  tb.live = old;
+  save(); tbSave(); refreshKnownNames();
+  renderPlay(false); renderTenbou(false);
+  toast('記録を取り消しました（半荘の続きに戻りました）');
+}
+function tbStandings(fin, L) {
+  const res = tbResult(L, state.rule), order = [0, 1, 2, 3].sort((a, b) => fin.scores[b] - fin.scores[a] || a - b);
+  return h('div.standings', null, order.map(k => {
+    const p = L.seats[k], pt = res.ok ? res.pts[p] : null, rk = res.ok ? res.ranks[p] : rankOf(fin.scores, k);
+    return h('div.sd-row', { class: rk === 1 ? 'top' : null, style: { '--pc': PC[p] } },
+      h('span.sd-rk', null, String(rk)), h('span.sd-nm', null, nm(p)), h('span.tb-fs', null, fmtScore(fin.scores[k])),
+      pt !== null ? h('b', { class: cls(pt) || null }, fmtPt1(pt)) : null);
+  }));
+}
+async function tbFinishAsk() {
+  const L = tb.live; if (!L) return;
+  const res = tbResult(L, state.rule);
+  if (!res.ok) { toast(res.error, 4500); return; }
+  if (!validRule(state.rule)) { toast('ルールの設定（ウマの合計など）を直してから記録してください', 4500); return; }
+  const R = res.run;
+  const body = h('div', null,
+    R.end ? null : h('p.note', null, R.yame ? 'オーラスの親がトップなので、アガリやめで終局にします。' : 'まだ終局していませんが、いまの点数で記録します。'),
+    h('div.sheet-sec', null, '終局の点数とポイント'),
+    tbStandings(res.fin, L),
+    R.pot.length ? h('p.hint', null, `残った供託 ${fmtScore(R.pot.length * 1000)} は、トップの ${nm(L.seats[res.fin.top])} さんへ。`) : null,
+    L.riichi.length ? h('p.hint', null, `リーチ中の棒（${L.riichi.map(s => nm(L.seats[s])).join('・')}）は戻します。`) : null);
+  if (!await U.ask({ title: `第${state.current.games.length + 1}試合として記録`, body, ok: '記録する' })) return;
+  if (tb.live !== L) return;
+  const r = tbRecord();
+  if (!r.ok) { toast(r.msg || '記録できませんでした', 4500); return; }
+  tbAnnounce(r); tbDoneSheet(r);
+}
+function tbDoneSheet(r) {
+  MJTenbou.openResult({ no: r.n, log: r.game.log, game: r.game, names: names4(), me: tb.me, actions: [
+    h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, '次の半荘へ'),
+    h('button.btn', { type: 'button', onclick: () => { U.closeSheet(); closeTenbou(); } }, '対局画面にもどる'),
+    h('button.link', { type: 'button', onclick: () => { U.closeSheet(); tbUnrecord(r.game, r.old); } }, '記録を取り消して、半荘の続きに戻る')
+  ] });
+}
+// 記録した試合の点数の動き
+function openMovement(s, gi) {
+  const g = s.games[gi]; if (!g || !g.log) return;
+  MJTenbou.openGame({ title: `第${gi + 1}試合の点数の動き`, log: g.log, names: [0, 1, 2, 3].map(i => displayName(s.names[i], i)), game: g });
+}
+
+/* ---- 共有中: 参加者のスマホにも点棒モードを映す ---- */
+function tbWire(L) { return L ? { id: L.id, at: L.at, seats: L.seats, start: L.start, ret: L.ret, opt: L.opt, hands: L.hands, riichi: L.riichi, claim: L.claim, noAuto: L.noAuto } : null; }
+function tbShare() {
+  if (!share.room) return;
+  clearTimeout(share.tbT);
+  share.tbT = setTimeout(() => sendLive(true, null, false), 80);
+}
+// to: 送る相手（null = 全員）。force でなければ、変わったときだけ送る
+function sendLive(reliable, to, force) {
+  const room = share.room; if (!room) return;
+  const msg = { t: 'live', e: share.epoch, n: 0, L: tbWire(tb.live) }, key = JSON.stringify(msg.L);
+  if (!to && !force && key === share.liveKey) return;
+  if (snapEnvelopeSize(msg) > SYNC_MAX_ENV) {
+    if (!share.liveBig) { share.liveBig = true; toast('局が多すぎて、参加者の画面を更新できません。この半荘を記録してください', 5000); }
+    return;
+  }
+  share.liveBig = false;
+  if (!to) share.liveKey = key;
+  msg.n = ++share.n;
+  if (to) room.sendTo(to, msg, true); else room.bcast(msg, !!reliable);
+}
+// 半荘を記録したことを、参加者に知らせる（結果の画面を出してもらう・局の記録を自分の履歴に残してもらう）
+function tbAnnounce(r) {
+  const room = share.room; if (!room) return;
+  const g = r.game, msg = { t: 'tbend', e: share.epoch, n: ++share.n, no: r.n, L: tbWire(Object.assign({}, r.old, { claim: null, riichi: [] })), g: { scores: g.scores, pts: g.pts, ranks: g.ranks } };
+  if (snapEnvelopeSize(msg) > SYNC_MAX_ENV) return;
+  room.bcast(msg, true);
+  share.tbEnd = { msg, until: Date.now() + 15000 };
+}
+// 参加者から届いた、点棒モードの入力
+//   席をえらんだ人: 自分のアガリの申告・承諾・自分のリーチ・自分から払うもの・アガリやめ
+//   入力を許可した人: 全員の画面と同じ入力（局の結果・1局もどす・半荘の記録）
+function tbRemote(id, o) {
+  const room = share.room, p = room && room.peers.get(id);
+  if (!p || typeof o.op !== 'string' || !SYNC_ID_RE.test(o.op) || !o.a || typeof o.a !== 'object') return;
+  const op = o.op, reply = (ok, why) => room.sendTo(id, ok ? { t: 'lok', op } : { t: 'lno', op, why: why || 'bad' }, true);
+  p.lops = p.lops || new Set();
+  if (p.lops.has(op)) { reply(true); return; }   // 再送されたものは、二重にしない
+  const a = o.a, now = Date.now();
+  if (typeof a.x !== 'string' || !Number.isInteger(a.b) || typeof a.id !== 'string') { reply(false, 'bad'); return; }
+  const seatAct = TB_SEAT_ACTS.indexOf(a.x) >= 0 || (a.x === 'riichi' && tbIsSeat(a.s) && a.s === tbPeerSeat(p));
+  const editAct = ['hand', 'riichi', 'undo', 'finish'].indexOf(a.x) >= 0 && share.editors.has(p.gid);
+  if (!seatAct && !editAct) { reply(false, 'noperm'); return; }
+  if (a.x !== 'riichi' && a.x !== 'reply' && now - (p.lastLive || 0) < 400) { reply(false, 'rate'); return; }
+  let r;
+  if (seatAct) r = tbSeatAct({ x: a.x, id: a.id, b: a.b, ev: a.ev, s: a.s, on: a.on, cid: a.cid, ok: a.ok, ss: a.ss }, p);
+  else if (a.x === 'finish') {
+    const L = tb.live;
+    if (!L || a.id !== L.id || a.b !== L.hands.length) r = { ok: false, why: 'stale' };
+    else {
+      r = tbRecord();
+      if (r.ok) { tbAnnounce(r); const g = r.game, old = r.old; offerUndo(`${p.name} さんが第${r.n}試合を記録しました（点棒モード）`, () => tbUnrecord(g, old)); }
+    }
+  } else r = tbApply({ x: a.x, id: a.id, b: a.b, ev: a.ev, s: a.s, on: a.on }, p);
+  if (r.ok) { p.lastLive = now; p.lops.add(op); if (p.lops.size > 80) p.lops.delete(p.lops.values().next().value); }
+  reply(r.ok, r.why);
+}
+
+/* =========================================
+   ひとりで試す（点棒モードの練習）
+   4人のスマホの画面を、このスマホで切りかえながら、申告と承諾の流れを試す。
+   通信はしない。記録にも残らない（本番の半荘とは別のもの）
+========================================= */
+const pr = { live: null, view: 0, auto: false, timer: null };
+const prSeat = MJTenbou.Seat($('pr-seat'), { names: names4, me: () => (pr.live ? pr.live.seats[pr.view] : -1), act: prAct, host: false, phone: () => true, proxy: () => [], menu: prMenu });
+function openPractice() {
+  if (!tbStartOk(state.rule) || !validRule(state.rule)) { toast('設定のルール（持ち点・ウマ）を直してから試してね', 4000); return; }
+  clearTimeout(pr.timer);
+  // 短く試せるように東風戦。席はメンバーの順（P1 が起家）
+  pr.live = tbNewLive([0, 1, 2, 3], state.rule, Object.assign(tbOpt(tb.prev && tb.prev.opt), { len: 'ton' }), Date.now());
+  pr.view = 0;
+  if (ui.screen === 'practice') renderPractice(false); else showScreen('practice');
+  toast(`いまは ${nm(0)} さんのスマホの画面です。上の名前で切りかえられます`, 4500);
+}
+function closePractice() {
+  clearTimeout(pr.timer);
+  pr.live = null; prSeat.render(null);
+  showScreen(tb.open ? 'tenbou' : 'play');
+}
+function prView(s) { pr.view = s; renderPractice(false); prAutoRun(); }
+const prPending = c => (c && c.st === 'wait' && !(c.any && c.ok.length) ? c.need.filter(s => c.ok.indexOf(s) < 0 && tbClaimers(c).indexOf(s) < 0) : []);
+function renderPractice(anim) {
+  if (ui.screen !== 'practice' || !pr.live) return;
+  const L = pr.live, R = tbRun(L), c = L.claim, me = pr.view, w = s => nm(L.seats[s]);
+  const pend = prPending(c);
+  let hint;
+  if (pend.length && pend.indexOf(me) < 0) {
+    hint = [h('span', null, h('b', null, pend.map(w).join('・')), ` のスマホで承諾します${c.any ? '（だれか1人）' : ''}。`),
+      h('button.pill.on', { type: 'button', onclick: () => prView(pend[0]) }, `${w(pend[0])} の画面へ`)];
+  } else if (pend.length) hint = [h('span', null, 'このスマホに、承諾の画面が出ています。「承諾する」か「ちがう」を押してね。')];
+  else if (R.yame && !R.end && me !== R.dealer) hint = [h('span', null, `オーラスの親（${w(R.dealer)}）はアガリやめにできます。`), h('button.pill.on', { type: 'button', onclick: () => prView(R.dealer) }, `${w(R.dealer)} の画面へ`)];
+  else if (!L.hands.length) hint = [h('span', null, 'アガったつもりで「アガリ」を押してみましょう。払う人の画面に切りかえると、承諾の画面が出ます。')];
+  else hint = [h('span', null, '名前を押すと、その人のスマホの画面になります。')];
+  const chk = h('input', { type: 'checkbox' });
+  chk.checked = pr.auto;
+  chk.addEventListener('change', () => { pr.auto = chk.checked; prAutoRun(); });
+  add(clear($('pr-bar')), [
+    h('div.pr-label', null, 'いま見ているスマホ'),
+    h('div.pr-views', { role: 'radiogroup', 'aria-label': 'どの人のスマホの画面を見るか' }, [0, 1, 2, 3].map(s => h('button', {
+      type: 'button', role: 'radio', class: me === s ? 'on' : null, 'aria-checked': me === s ? 'true' : 'false', style: { '--pc': PC[L.seats[s]] }, onclick: () => prView(s)
+    }, h('i', null, tbWindOf(s, R.dealer)), h('span', null, w(s)), pend.indexOf(s) >= 0 ? h('em', null, '承諾待ち') : null))),
+    h('p.pr-hint', null, hint),
+    h('label.check.pr-auto', null, h('span', null, 'ほかの人は自動で承諾する（自分の席だけ動かす）'), chk)
+  ]);
+  prSeat.render(L, anim);
+}
+// 練習の画面からの入力（いま見ている人がしたことにする）
+function prAct(a) {
+  const L = pr.live; if (!L || a.id !== L.id) return;
+  const seat = pr.view, w = s => nm(L.seats[s]);
+  let msg = '';
+  if (a.x === 'riichi') {
+    if (a.s === seat && a.on !== (L.riichi.indexOf(seat) >= 0)) {
+      L.riichi = a.on ? L.riichi.concat([seat]).sort((x, y) => x - y) : L.riichi.filter(s => s !== seat);
+      if (a.on) { U.buzz(); toast(`${w(seat)} のリーチ（1,000点を供託へ）`); }
+    }
+  } else if (a.x === 'claim') {
+    if (a.b !== L.hands.length) msg = 'ほかの局が先に記録されました';
+    else {
+      const ev = tbEvent(a.ev), r = ev ? tbClaimAdd(L, ev, seat, []) : { ok: false };
+      if (!r.ok) msg = r.why === 'busy' ? 'ほかの人の申告を確認中です' : '入力できませんでした';
+      else if (tbClaimDone(r.c)) { prPush(tbClaimEvent(L)); return; }
+    }
+  } else if (a.x === 'reply') {
+    const r = tbClaimReply(L, a.cid, a.ss, a.ok === true);
+    if (r.ok && r.no) toast(`${w(r.seat)} が「ちがう」を押しました。申告した人の画面に知らせが出ます`, 4000);
+    if (r.ok && r.done) { prPush(tbClaimEvent(L)); return; }
+  } else if (a.x === 'cancel') {
+    if (L.claim && L.claim.id === a.cid && L.claim.st === 'wait') L.claim.st = 'cancel';
+  } else if (a.x === 'pay') {
+    const ev = a.b === L.hands.length ? tbSelfPay(L, tbEvent(a.ev), seat) : null;
+    if (!ev) msg = '入力できませんでした';
+    else { prPush(ev); return; }
+  } else if (a.x === 'yame') { prEnd(); return; }
+  if (msg) toast(msg);
+  renderPractice(false); prAutoRun();
+}
+function prPush(ev) {
+  tbPush(pr.live, ev);
+  U.buzz();
+  renderPractice(true);
+  if (tbRun(pr.live).end) { setTimeout(prEnd, 700); return; }
+  prAutoRun();
+}
+// 練習の半荘が終わった（記録はしない）
+function prEnd() {
+  const L = pr.live; if (!L) return;
+  clearTimeout(pr.timer);
+  const res = tbResult(L, state.rule);
+  if (!res.ok) { toast(res.error, 4000); return; }
+  MJTenbou.openResult({ no: 0, log: tbLogOf(L), game: { scores: res.scores, pts: res.pts, ranks: res.ranks }, names: names4(), me: L.seats[pr.view], meta: '練習なので、記録には残りません。本番では、ここで自動で記録されます', actions: [
+    h('button.btn.primary', { type: 'button', onclick: () => { U.closeSheet(); openPractice(); } }, 'もう一度試す'),
+    h('button.btn', { type: 'button', onclick: () => { U.closeSheet(); closePractice(); } }, '練習をおわる')
+  ] });
+}
+// 「ほかの人は自動で承諾する」: いま見ている人より先に、ほかの払う人が少しして承諾する
+function prAutoRun() {
+  clearTimeout(pr.timer);
+  const L = pr.live, c = L && L.claim;
+  if (!pr.auto || !c) return;
+  const others = prPending(c).filter(s => s !== pr.view);
+  if (!others.length) return;
+  pr.timer = setTimeout(() => {
+    if (pr.live !== L || L.claim !== c || c.st !== 'wait') return;
+    const ss = c.any ? others.slice(0, 1) : others, r = tbClaimReply(L, c.id, ss, true);
+    if (!r.ok) return;
+    toast(`${ss.map(s => nm(L.seats[s])).join('・')} が承諾しました`);
+    if (r.done) prPush(tbClaimEvent(L)); else renderPractice(false);
+  }, 1300);
+}
+function prMenu() {
+  return [
+    ['最初からやり直す', '東1局から', openPractice],
+    ['練習をおわる', null, closePractice]
+  ];
+}
+
+/* =========================================
    ボタン（data-act）と起動
 ========================================= */
 const ACT = {
   go: a => showScreen(a),
-  openShare, openSeat, openMembers,
+  openShare, openSeat, openMembers, openTenbou, closeTenbou, openPractice, closePractice,
   record: recordGame, cancelEdit, finish: finishSession, discard: discardSession,
   carryPaste: openCarryPaste, carryAdd: () => openCarryEdit(null),
   export: exportData, exportCsv, import: () => $('import-file').click(),
@@ -1221,8 +1920,9 @@ if ('serviceWorker' in navigator) {
 // ほかのタブ（参加画面など）で履歴が増えていたら、戻ってきたときに読み直す（古い状態で上書きしないため）
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') { touchShare(); return; }
-  let raw = null;
-  try { raw = localStorage.getItem(KEY_MAIN); } catch (e) { return; }
+  let raw = null, rawLive = null;
+  try { raw = localStorage.getItem(KEY_MAIN); rawLive = localStorage.getItem(KEY_LIVE); } catch (e) { return; }
+  if (rawLive !== tbRaw) { tbLoad(); tb.setup = null; tb.sel = -1; renderTenbou(false); tbShare(); }
   if (raw === lastRaw) return;
   load(); renderAll(); showScreen(ui.screen === 'detail' ? 'history' : ui.screen);
   shareChanged();
@@ -1231,10 +1931,12 @@ window.addEventListener('pageshow', e => { if (e.persisted) document.dispatchEve
 window.addEventListener('pagehide', touchShare);
 
 load();
+tbLoad();
 migrateOnlineHost();
 if (RANGE_NAME[readKey(KEY_RANGE)]) ui.range = readKey(KEY_RANGE);
 U.Tabs($('seg'), KEY_SEG);
 renderAll();
+if (tb.open) showScreen('tenbou');   // 点棒モードのまま閉じていたら、そのまま続きから
 renderShareBtn();
 resumeShare();
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* 失敗しても問題なし */ }

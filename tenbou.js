@@ -415,7 +415,7 @@ function claimTitle(c, nm) {
   if (e.k === 'abort') { const a = TB_ABORTS.find(x => x.id === e.a); return `途中流局（${a ? a.name : ''}）`; }
   return '';
 }
-let sheetOwner = 0, seatSeq = 0;   // いま開いているシートを開いた Seat（本番と「ひとりで試す」で、おたがいのシートを閉じないように）
+let sheetOwner = 0, seatSeq = 0;   // いま開いているシートを開いた Seat（Seatがいくつあっても、おたがいのシートを閉じないように）
 function Seat(root, o) {
   let L = null, R = null, shown = null, hands = null;
   const sid = ++seatSeq, anim = { raf: 0 }, opened = { approve: '', wait: '', yame: '', note: '' };

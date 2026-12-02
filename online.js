@@ -5,13 +5,14 @@
  *  - 同期するのは名前・ルール・各試合の持ち点だけ。順位とポイントは、このスマホで計算し直す
  *  - 入力を許可されたら、ホストに「記録のお願い」を送れる（記録を決めるのはホスト）
  *  - ホストが対局を終えたら、その結果を自分の履歴にもワンタップで保存できる
+ *  - ホストが点棒モードのときは、局ごとの点数がそのまま映る（入力を許可されたら、この画面から局の結果やリーチも入れられる）
  */
 (function () {
 'use strict';
 const U = window.MJUI, R = window.NomiRoom;
 const { h, clear, PC, toast } = U;
 const $ = id => document.getElementById(id);
-const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last';
+const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last', KEY_TBSEG = 'mj_guest_tb_seg';
 const LEGACY_KEYS = ['mahjong_pNames', 'mahjong_archives', 'mahjong_app2_scores'];
 const CODE_RE = /MJ1~[A-Za-z0-9_-]{22}~[A-Za-z0-9_-]{20,120}/;
 const GUEST_RESUME_MS = 6 * 3600 * 1000;   // 開き直したとき、これより最近まで参加していたら、同じ卓につなぎ直す
@@ -27,6 +28,8 @@ let netState = { up: 0, total: 2 }, lastModel = null, touchT = null;
 let offline = false;   // ホストとつながっていないが、最後に受け取った記録を見ている
 let myName = '', mySeat = null;
 let input = { vals: ['', '', '', ''], active: 0, editingId: null, op: null }, sending = false, sendTimer = null;
+let live = null, lastLive = { e: null, n: -1 }, liveKey = '', liveSeen = false;   // ホストの点棒モード（していなければ null）
+const liveOps = new Map();                                       // 送って、まだ返事のない入力（op → { timer, x }）
 const finSeen = new Set();
 const nm = i => displayName(model.names[i], i);
 const names4 = () => [0, 1, 2, 3].map(nm);
@@ -64,7 +67,7 @@ function saveName() {
    表示
 ===================================================================== */
 const board = U.Board($('board'));
-function renderAll(animate) { renderHeader(); renderBoard(animate); renderEntry(); renderPanes(); }
+function renderAll(animate) { renderHeader(); renderLive(false); renderBoard(animate); renderEntry(); renderPanes(); }
 function renderHeader() {
   $('t-title').textContent = model.title || 'ホストの卓';
   const n = model.games.length;
@@ -112,7 +115,7 @@ function openGameSheet(id) {
 ===================================================================== */
 function resetInput() { input = { vals: ['', '', '', ''], active: 0, editingId: null, op: null }; sending = false; clearTimeout(sendTimer); }
 function renderEntry() {
-  const can = amEditor();
+  const can = amEditor() && !liveShown();   // 点棒モードのあいだは、局ごとの入力を使う
   $('input-panel').hidden = !can;
   if (!can) return;
   const d = draftGame(input.vals, model.rule), n = model.games.length + 1;
@@ -134,6 +137,57 @@ $('record-btn').addEventListener('click', () => {
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => { sending = false; renderEntry(); toast('届いたか分かりません。もう一度押してね（二重には記録されません）'); }, 7000);
 });
+
+/* =====================================================================
+   点棒モード（ホストが始めると、この画面にも出る）
+   点数はホストから届いた局の結果を、このスマホでも計算し直して出す（hand.js）。
+   入力を許可されたら、局の結果・リーチ・1局もどす・半荘の記録を、ホストに送れる（決めるのはホスト）
+===================================================================== */
+const liveShown = () => !!live && synced && !offline;
+const tbView = MJTenbou.Table($('live-main'), { names: names4, canEdit: () => amEditor() && !offline, host: false, act: sendLiveAct, footer: liveFooter, me: seatIdx, segKey: KEY_TBSEG });
+function renderLive(anim) {
+  const on = liveShown();
+  $('live-panel').hidden = !on;
+  tbView.render(on ? live : null, anim);
+}
+function liveFooter(L, R) {
+  const ed = amEditor() && !offline;
+  return h('div.tb-foot', null,
+    ed && L.hands.length ? h('button.btn' + (R.end || R.yame ? '.primary' : '.gold-line'), { type: 'button', onclick: () => finishLive(L) }, 'この半荘を記録する') : null,
+    h('p.hint.center', null, `${tbOptText(L.opt)} ・ ${ed ? '入力を許可されています（前の局を直すのはホスト）' : '点数はホストが入力します'}`));
+}
+const LIVE_WHY = { noperm: '入力の許可がありません', stale: 'ほかの人が先に入力しました。画面を確かめてね', rate: '少し待ってから、もう一度やってね', full: 'これ以上は記録できません', rule: 'ホストのスマホで、ルールの設定を直す必要があります', nolive: '点棒モードが終わっています', bad: '入力できませんでした' };
+function sendLiveAct(a) {
+  if (!guest || !amEditor()) { toast('入力の許可がありません'); return; }
+  if (['hand', 'riichi', 'undo', 'finish'].indexOf(a.x) < 0) return;   // 前の局を直す・消すのはホストだけ
+  const op = newId();
+  guest.send({ t: 'lact', op, a }, true);
+  liveOps.set(op, { x: a.x, timer: setTimeout(() => { liveOps.delete(op); toast('届いたか分かりません。画面を確かめて、もう一度やってね'); }, 8000) });
+}
+async function finishLive(L) {
+  const res = tbResult(L, model.rule);
+  if (!res.ok) { toast(res.error, 4000); return; }
+  const order = [0, 1, 2, 3].sort((a, b) => res.scores[b] - res.scores[a] || a - b);
+  const body = h('div', null,
+    res.run.end ? null : h('p.note', null, 'まだ終局していませんが、いまの点数で記録します。'),
+    h('div.standings.mt', null, order.map(p => h('div.sd-row', { class: res.ranks[p] === 1 ? 'top' : null, style: { '--pc': PC[p] } },
+      h('span.sd-rk', null, String(res.ranks[p])), h('span.sd-nm', null, nm(p)), h('span.tb-fs', null, fmtScore(res.scores[p])), h('b', { class: U.cls(res.pts[p]) || null }, fmtPt1(res.pts[p]))))));
+  if (!await U.ask({ title: 'この半荘を記録', body, ok: '記録する' })) return;
+  sendLiveAct({ x: 'finish', id: L.id, b: L.hands.length });
+}
+function onLive(o) {
+  if (!Number.isInteger(o.e) || !Number.isInteger(o.n) || o.n < 0 || !acceptSnap(lastLive, o.e, o.n)) return;
+  const L = o.L === null ? null : tbCleanLive(o.L);
+  if (o.L !== null && !L) return;   // おかしなデータは受け取らない
+  lastLive = { e: o.e, n: o.n };
+  const key = JSON.stringify(L);
+  if (key === liveKey) return;
+  const was = live, seen = liveSeen;
+  live = L; liveKey = key; liveSeen = true;
+  renderLive(!!(was && L && was.id === L.id));
+  renderEntry();
+  if (!was && L && seen) toast(L.hands.length ? 'ホストが点棒モードに戻りました' : 'ホストが新しい半荘を始めました（点棒モード）');
+}
 
 /* =====================================================================
    席決め（ホストが始めると、この画面にも出る。自分の番の牌をめくれる）
@@ -264,11 +318,19 @@ function onMsg(o) {
     model = p.model; synced = true;
     if (model.games.length) { lastModel = model; cacheSnap(o); }
     renderAll(was && before !== sessionTotals(model).join(','));
+  } else if (o.t === 'live') {
+    onLive(o);
+  } else if (o.t === 'lok' || o.t === 'lno') {
+    const w = typeof o.op === 'string' ? liveOps.get(o.op) : null;
+    if (!w) return;
+    clearTimeout(w.timer); liveOps.delete(o.op);
+    if (o.t === 'lno') toast(LIVE_WHY[o.why] || LIVE_WHY.bad, 3500);
+    else if (w.x === 'finish') toast('半荘を試合として記録しました');
   } else if (o.t === 'seat') {
     onSeat(parseSeat(o));
   } else if (o.t === 'roster') {
     const r = cleanRoster(o.players); if (!r) return;
-    roster = r; renderHeader(); renderEntry();
+    roster = r; renderHeader(); renderLive(false); renderEntry();
     if (U.sheetKind() === 'people') U.refillSheet(peopleNodes());
   } else if (o.t === 'fin') {
     const f = parseFin(o);
@@ -317,6 +379,7 @@ async function joinWith(text, opts) {
 }
 function resetTable() {
   model = newModel(MJ_PRESETS[0]); synced = false; lastSnap = { e: null, n: -1 }; roster = []; myId = -1;
+  live = null; lastLive = { e: null, n: -1 }; liveKey = ''; liveSeen = false; liveOps.forEach(x => clearTimeout(x.timer)); liveOps.clear();
   resetInput(); seatUI.reset();
 }
 function onWelcome(id) {

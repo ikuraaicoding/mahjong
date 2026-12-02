@@ -70,6 +70,29 @@
     <button type="button" class="btn" data-act="finish">対局を終了して保存</button>
     <button type="button" class="link" data-act="discard">この対局を破棄する</button>
   </div>
+
+  <!-- 点棒モードの入口（ふだんの画面には出さず、いちばん下に置く） -->
+  <div class="tb-entry">
+    <button type="button" class="tb-entry-btn" id="tb-entry" data-act="openTenbou">
+      <span class="tb-entry-ic" aria-hidden="true"><i class="stick"></i><i class="stick"></i><i class="stick"></i></span>
+      <span class="tb-entry-txt"><b id="tb-entry-title">点棒モード</b><small id="tb-entry-sub">アガリを1局ずつ入れると、点数を自動で計算します</small></span>
+      <span class="tb-entry-go" aria-hidden="true">›</span>
+    </button>
+  </div>
+</section>
+
+<!-- ===== 点棒モード（対局画面のいちばん下のボタンから開く） ===== -->
+<section id="screen-tenbou" class="screen" aria-label="点棒モード">
+  <header class="topbar tb-top">
+    <button type="button" class="tb-back" data-act="closeTenbou" aria-label="対局画面にもどる">‹ 対局</button>
+    <div class="tb-title">点棒モード</div>
+    <button type="button" class="share-btn" id="tb-share-btn" data-act="openShare">
+      <span class="dot" aria-hidden="true"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M8.3 15.7a5.3 5.3 0 0 1 0-7.4M15.7 8.3a5.3 5.3 0 0 1 0 7.4M5.4 18.6a9.4 9.4 0 0 1 0-13.2M18.6 5.4a9.4 9.4 0 0 1 0 13.2"/></svg>
+      <span id="tb-share-label">共有</span>
+    </button>
+  </header>
+  <div id="tb-main"></div>
 </section>
 
 <!-- ===== 履歴 ===== -->
@@ -191,7 +214,9 @@
 <script src="room.js"></script>
 <script src="logic.js"></script>
 <script src="sync.js"></script>
+<script src="hand.js"></script>
 <script src="ui.js"></script>
+<script src="tenbou.js"></script>
 <script src="image.js"></script>
 <script src="app.js"></script>
 </body>

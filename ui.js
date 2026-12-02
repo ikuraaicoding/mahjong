@@ -306,36 +306,54 @@ function Board(el) {
 /* =====================================================================
    ポイント推移グラフ
 ===================================================================== */
-// opts = { colors: 線の色, labels: false で右端の名前を出さない, area: 線の下を塗る, height, aria, empty }
+// opts = { colors: 線の色, labels: false で右端の名前を出さない, area: 線の下を塗る, height, aria, empty,
+//          base: 基準の線（ふつうは 0。点棒モードでは持ち点）, span: 縦の幅の最小, xlabels: 横軸の文字（'' は出さない）,
+//          yfmt: 縦軸の数字の書き方, left: 左の余白, dots: 点ごとに印を付ける }
 function chart(series, names, opts) {
   opts = opts || {};
   const colors = opts.colors || HEX, labelsOn = opts.labels !== false;
   const n = series[0].length - 1;
   if (n < 1) return h('div.empty', null, opts.empty || '試合を記録すると、ここに推移グラフが出ます');
-  const W = 360, H = opts.height || 200, L = 34, Rm = labelsOn ? 66 : 14, T = 12, B = 24;
-  let min = 0, max = 0;
+  const W = 360, H = opts.height || 200, L = opts.left || 34, Rm = labelsOn ? 66 : 14, T = 12, B = 24;
+  const base = opts.base || 0, span = opts.span || 20;
+  let min = base, max = base;
   series.forEach(s => s.forEach(v => { if (v < min) min = v; if (v > max) max = v; }));
-  if (max - min < 20) { max += 10; min -= 10; }
-  const step = [5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000].find(s => (max - min) / s <= 5) || 10000;
+  if (max - min < span) { max += span / 2; min -= span / 2; }
+  const step = [5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000].find(s => (max - min) / s <= 5) || 100000;
   const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
   const X = i => L + (W - L - Rm) * (i / n), Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
   const svg = h('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart', role: 'img', 'aria-label': opts.aria || 'ポイント推移グラフ' });
   for (let v = lo; v <= hi + 1e-9; v += step) {
     const y = Y(v).toFixed(1);
-    svg.appendChild(h('line', { x1: L, x2: W - Rm, y1: y, y2: y, class: v === 0 ? 'zero' : 'grid' }));
-    svg.appendChild(h('text', { x: L - 6, y: (Y(v) + 3.5).toFixed(1), 'text-anchor': 'end' }, String(v)));
+    svg.appendChild(h('line', { x1: L, x2: W - Rm, y1: y, y2: y, class: v === base ? 'zero' : 'grid' }));
+    svg.appendChild(h('text', { x: L - 6, y: (Y(v) + 3.5).toFixed(1), 'text-anchor': 'end' }, opts.yfmt ? opts.yfmt(v) : String(v)));
   }
-  const xs = Math.max(1, Math.ceil(n / 8));
-  for (let i = 0; i <= n; i += xs) svg.appendChild(h('text', { x: X(i).toFixed(1), y: H - 7, 'text-anchor': 'middle' }, String(i)));
+  if (base >= lo && base <= hi && (base - lo) % step) {   // 目盛りの線と重ならない基準線（25,000点など）
+    const y = Y(base).toFixed(1);
+    svg.appendChild(h('line', { x1: L, x2: W - Rm, y1: y, y2: y, class: 'zero' }));
+  }
+  if (opts.xlabels) {
+    // 重ならないように、前の文字から離れているものだけ出す
+    let lastX = -99;
+    opts.xlabels.forEach((t, i) => {
+      if (!t || i > n || X(i) - lastX < 26) return;
+      lastX = X(i);
+      svg.appendChild(h('text', { x: X(i).toFixed(1), y: H - 7, 'text-anchor': i === 0 ? 'start' : 'middle' }, t));
+    });
+  } else {
+    const xs = Math.max(1, Math.ceil(n / 8));
+    for (let i = 0; i <= n; i += xs) svg.appendChild(h('text', { x: X(i).toFixed(1), y: H - 7, 'text-anchor': 'middle' }, String(i)));
+  }
   const pts = s => s.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1));
   if (opts.area) series.forEach((s, p) => svg.appendChild(h('polygon', {
-    points: pts(s).concat([X(n).toFixed(1) + ',' + Y(0).toFixed(1), X(0).toFixed(1) + ',' + Y(0).toFixed(1)]).join(' '),
+    points: pts(s).concat([X(n).toFixed(1) + ',' + Y(base).toFixed(1), X(0).toFixed(1) + ',' + Y(base).toFixed(1)]).join(' '),
     fill: colors[p], 'fill-opacity': 0.13, stroke: 'none'
   })));
   series.forEach((s, p) => svg.appendChild(h('polyline', {
     points: pts(s).join(' '), fill: 'none', stroke: colors[p],
     'stroke-width': n > 40 ? 2 : 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
   })));
+  if (opts.dots && n <= 40) series.forEach((s, p) => s.forEach((v, i) => { if (i < n) svg.appendChild(h('circle', { cx: X(i).toFixed(1), cy: Y(v).toFixed(1), r: 2, fill: colors[p] })); }));
   series.forEach((s, p) => svg.appendChild(h('circle', { cx: X(n).toFixed(1), cy: Y(s[n]).toFixed(1), r: 3.6, fill: colors[p] })));
   if (!labelsOn) return svg;
   // 右端の名前: 重ならないように並べ、上下にはみ出さないようにする
@@ -363,7 +381,7 @@ function gameLog(games, names, onOpen) {
   for (let idx = games.length - 1; idx >= 0; idx--) {
     const g = games[idx];
     box.appendChild(h('button.log-item', { type: 'button', onclick: () => onOpen(g.id) },
-      h('span.log-n', null, String(idx + 1)),
+      h('span.log-n', null, String(idx + 1), g.log ? h('i.stick.log-stick', { title: '点棒モードで記録', 'aria-label': '点棒モードで記録' }) : null),
       h('span.log-cells', null, [0, 1, 2, 3].map(i => h('span.lc', { class: g.ranks[i] === 1 ? 'top' : null },
         h('span', null, names[i]), h('b', { class: cls(g.pts[i]) }, fmtPt1(g.pts[i])))))));
   }

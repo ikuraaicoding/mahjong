@@ -6,7 +6,8 @@
    席(seat) 0〜3 = 起家から順に 東・南・西・北（ツモの順）。点数の配列は、すべてこの席の順。
    seats[k] = 席 k に座っている人（対局のメンバー P1〜P4 の番号）
 
-   半荘 live = { id, at, seats[4], start, ret, opt, hands: [局の結果...], riichi: [いまの局でリーチした席] }
+   半荘 live = { id, at, seats[4], start, ret, opt, hands: [局の結果...], riichi: [いまの局でリーチした席],
+                claim: 申告（下）| null, noAuto: 終局しても自動で記録しない（記録を取り消して続けているとき） }
    局の結果（hands の1件）
      { k:'ron',    w:[和了した席...], f:放銃した席, p:[点数...], r?:[リーチした席] }   2人以上ならダブロン
      { k:'tsumo',  w:和了した席, p:点数, r? }
@@ -15,8 +16,13 @@
      { k:'chombo', s:席, r? }                                 満貫払い。その局はやり直し（r の人のリーチ棒は戻る）
      { k:'move',   f:席, t:席, n:点 }                         自由な点棒の受け渡し（局は進まない）
    点数 p: [翻, 符]（1〜4翻）か 'man' | 'hane' | 'bai' | 'san' | 'yaku' | 'yaku2'
+          点数で申告したとき: ロン { r:点 } ／ 子のツモ { k:子が払う点, o:親が払う点 } ／ 親のツモ { a:1人が払う点 }
    opt = { len:'han'|'ton', tobi, kiriage, west, renchan:'tenpai'|'agari' }
-   試合の記録に残す log は live から id・at・riichi を除いたもの
+   試合の記録に残す log は live から id・at・riichi・claim・noAuto を除いたもの
+
+   申告 claim（それぞれのスマホで: アガった人が入れて、払う人が承諾したら記録する）
+     { id, b: 申告したときの局数, ev: 局の結果, by: 申告した席, need: [承諾する席], ok: [承諾した席],
+       any: だれか1人の承諾でよい（払う人がいない流局など）, st: 'wait' | 'no'（差し戻し）| 'cancel', nb?: 差し戻した席 }
 ========================================= */
 
 const TB_WINDS = ['東', '南', '西', '北'];
@@ -58,17 +64,53 @@ function tbOptText(o) {
 
 /* ---------- 点数（符・翻 → 点） ---------- */
 const up100 = x => Math.ceil(x / 100) * 100;
+// 点数で申告したもの（{ r } / { k, o } / { a }）
+function tbDirect(p) { return !!p && typeof p === 'object' && !Array.isArray(p); }
 function tbBase(p, kiriage) {
   if (typeof p === 'string') { const l = TB_LIMITS.find(x => x.id === p); return l ? l.base : 0; }
+  if (tbDirect(p)) return 0;
   const b = p[1] * Math.pow(2, p[0] + 2);
   return (b >= 2000 || (kiriage && b >= 1920)) ? 2000 : b;
 }
 // ロン: 放銃した人が払う点（本場は含まない）
-function tbRonPay(p, dealer, kiriage) { return up100(tbBase(p, kiriage) * (dealer ? 6 : 4)); }
+function tbRonPay(p, dealer, kiriage) {
+  if (tbDirect(p)) return p.r || 0;
+  return up100(tbBase(p, kiriage) * (dealer ? 6 : 4));
+}
 // ツモ: 親のツモは all（全員が同じ）、子のツモは ko（子が払う）と oya（親が払う）
+// 点数で申告したツモは、あとで前の局を直して親が変わっても、なるべくそのままの点にする
 function tbTsumoPay(p, dealer, kiriage) {
+  if (tbDirect(p)) {
+    if (p.a) return dealer ? { all: p.a } : { ko: p.a, oya: p.a };
+    return dealer ? { all: p.o || 0 } : { ko: p.k || 0, oya: p.o || 0 };
+  }
   const b = tbBase(p, kiriage);
   return dealer ? { all: up100(b * 2) } : { ko: up100(b), oya: up100(b * 2) };
+}
+// その局で、席 s が払う点（リーチ棒は含まない）。hb = 本場
+function tbPayOf(e, s, dealer, hb, kiriage) {
+  if (e.k === 'ron') {
+    if (e.f !== s) return 0;
+    return e.w.reduce((n, w, j) => n + tbRonPay(e.p[j], w === dealer, kiriage) + 300 * hb, 0);
+  }
+  if (e.k === 'tsumo') {
+    if (e.w === s) return 0;
+    const t = tbTsumoPay(e.p, e.w === dealer, kiriage);
+    return (e.w === dealer ? t.all : (s === dealer ? t.oya : t.ko)) + 100 * hb;
+  }
+  if (e.k === 'draw') { const n = e.t.length; return n > 0 && n < 4 && e.t.indexOf(s) < 0 ? 3000 / (4 - n) : 0; }
+  if (e.k === 'chombo') return e.s === s ? (s === dealer ? 12000 : 8000) : 0;
+  if (e.k === 'move') return e.f === s ? e.n : 0;
+  return 0;
+}
+// その局で点を払う席（申告を承諾してもらう人）
+function tbPayers(e) {
+  if (e.k === 'ron') return [e.f];
+  if (e.k === 'tsumo') return [0, 1, 2, 3].filter(s => s !== e.w);
+  if (e.k === 'draw') { const n = e.t.length; return n > 0 && n < 4 ? [0, 1, 2, 3].filter(s => e.t.indexOf(s) < 0) : []; }
+  if (e.k === 'chombo') return [e.s];
+  if (e.k === 'move') return [e.f];
+  return [];
 }
 // 選べる符か（20符はツモの2翻から、25符は七対子なので2翻から）
 function tbFuOk(han, fu, tsumo) {
@@ -77,11 +119,13 @@ function tbFuOk(han, fu, tsumo) {
   return TB_FU.indexOf(fu) >= 0;
 }
 function tbLimitOf(p, kiriage) {
+  if (tbDirect(p)) return null;
   if (typeof p === 'string') return TB_LIMITS.find(x => x.id === p) || null;
   return tbBase(p, kiriage) === 2000 ? TB_LIMITS[0] : null;
 }
-// 3翻30符 / 4翻40符（満貫） / 跳満
+// 3翻30符 / 4翻40符（満貫） / 跳満（点数で申告したものは名前なし）
 function tbPtName(p, kiriage) {
+  if (tbDirect(p)) return '';
   if (typeof p === 'string') { const l = tbLimitOf(p); return l ? l.name : ''; }
   return `${p[0]}翻${p[1]}符` + (tbLimitOf(p, kiriage) ? '（満貫）' : '');
 }
@@ -107,9 +151,16 @@ function tbSeatList(a, max) {
   return a.slice().sort((x, y) => x - y);
 }
 function tbIsSeats(a) { return Array.isArray(a) && a.length === 4 && a.every(tbIsSeat) && new Set(a).size === 4; }
-function tbPt(p) {
+const tbPtsOk = v => Number.isInteger(v) && v >= 100 && v <= 200000 && v % 100 === 0;
+// kind: 'ron' | 'tsumo'（点数で申告したときの形が違う）
+function tbPt(p, kind) {
   if (typeof p === 'string') return TB_LIMITS.some(x => x.id === p) ? p : null;
   if (Array.isArray(p) && p.length === 2 && Number.isInteger(p[0]) && p[0] >= 1 && p[0] <= 4 && TB_FU.indexOf(p[1]) >= 0) return [p[0], p[1]];
+  if (tbDirect(p)) {
+    if (kind === 'ron') return tbPtsOk(p.r) ? { r: p.r } : null;
+    if (tbPtsOk(p.a)) return { a: p.a };
+    return tbPtsOk(p.k) && tbPtsOk(p.o) ? { k: p.k, o: p.o } : null;
+  }
   return null;
 }
 // 局の結果を検査して、きれいな形に直す。おかしければ null
@@ -122,12 +173,12 @@ function tbEvent(e) {
     if (!Array.isArray(e.w) || e.w.length < 1 || e.w.length > 3 || !e.w.every(tbIsSeat) || new Set(e.w).size !== e.w.length) return null;
     if (!tbIsSeat(e.f) || e.w.indexOf(e.f) >= 0) return null;
     if (!Array.isArray(e.p) || e.p.length !== e.w.length) return null;
-    const p = e.p.map(tbPt);
+    const p = e.p.map(x => tbPt(x, 'ron'));
     if (p.some(x => x === null)) return null;
     return withR({ k: 'ron', w: e.w.slice(), f: e.f, p });
   }
   if (e.k === 'tsumo') {
-    const p = tbPt(e.p);
+    const p = tbPt(e.p, 'tsumo');
     return tbIsSeat(e.w) && p ? withR({ k: 'tsumo', w: e.w, p }) : null;
   }
   if (e.k === 'draw') {
@@ -153,6 +204,23 @@ function tbCleanLog(o) {
   if (hands.some(x => !x)) return null;
   return { seats: o.seats.slice(), start: o.start, ret: o.ret, opt: tbOpt(o.opt), hands };
 }
+// 申告
+function tbCleanClaim(c) {
+  if (!c || typeof c !== 'object') return null;
+  const ev = tbEvent(c.ev), need = tbSeatList(c.need, 4), ok = tbSeatList(c.ok, 4);
+  if (!ev || !need || !ok || !Number.isInteger(c.b) || c.b < 0 || c.b > TB_MAX_HANDS) return null;
+  if (!tbIsSeat(c.by) || ['wait', 'no', 'cancel'].indexOf(c.st) < 0) return null;
+  const out = { id: safeId(c.id), b: c.b, ev, by: c.by, need, ok: ok.filter(s => need.indexOf(s) >= 0), any: c.any === true, st: c.st };
+  if (tbIsSeat(c.nb)) out.nb = c.nb;
+  return out;
+}
+// 承諾がそろったか
+function tbClaimDone(c) {
+  if (!c || c.st !== 'wait') return false;
+  return c.any ? (c.ok.length > 0 || !c.need.length) : c.need.every(s => c.ok.indexOf(s) >= 0);
+}
+// 申告した人（ダブロンなら、アガった人みんな）
+function tbClaimers(c) { return c.ev.k === 'ron' ? c.ev.w.slice() : [c.by]; }
 // 進行中の半荘
 function tbCleanLive(o) {
   const L = tbCleanLog(o);
@@ -160,10 +228,12 @@ function tbCleanLive(o) {
   L.id = safeId(o.id);
   L.at = isNum(o.at) ? o.at : null;
   L.riichi = (o.riichi !== undefined && tbSeatList(o.riichi, 4)) || [];
+  L.claim = o.claim ? tbCleanClaim(o.claim) : null;
+  L.noAuto = o.noAuto === true;
   return L;
 }
 function tbNewLive(seats, rule, opt, now) {
-  return { id: newId(), at: now || Date.now(), seats: seats.slice(), start: rule.start, ret: Number.isInteger(rule.ret) ? rule.ret : 30000, opt: tbOpt(opt), hands: [], riichi: [] };
+  return { id: newId(), at: now || Date.now(), seats: seats.slice(), start: rule.start, ret: Number.isInteger(rule.ret) ? rule.ret : 30000, opt: tbOpt(opt), hands: [], riichi: [], claim: null, noAuto: false };
 }
 function tbLogOf(L) { return { seats: L.seats.slice(), start: L.start, ret: L.ret, opt: tbOpt(L.opt), hands: L.hands.map(e => JSON.parse(JSON.stringify(e))) }; }
 
@@ -278,10 +348,48 @@ function tbStepTitle(st, nm) {
 }
 function tbStepDetail(st, nm, kiriage) {
   const e = st.ev, D = st.dealer;
-  if (e.k === 'ron') return e.w.map((w, j) => `${e.w.length > 1 ? nm(w) + ' ' : ''}${tbPtName(e.p[j], kiriage)} ${tbPayText(e.p[j], w === D, false, kiriage)}`).join(' ／ ') + `（放銃 ${nm(e.f)}）`;
-  if (e.k === 'tsumo') return `${tbPtName(e.p, kiriage)} ${tbPayText(e.p, e.w === D, true, kiriage)}`;
+  const pt = (p, dealer, tsumo) => [tbPtName(p, kiriage), tbPayText(p, dealer, tsumo, kiriage)].filter(Boolean).join(' ');
+  if (e.k === 'ron') return e.w.map((w, j) => `${e.w.length > 1 ? nm(w) + ' ' : ''}${pt(e.p[j], w === D, false)}`).join(' ／ ') + `（放銃 ${nm(e.f)}）`;
+  if (e.k === 'tsumo') return pt(e.p, e.w === D, true);
   if (e.k === 'draw') return e.t.length && e.t.length < 4 ? `テンパイ: ${e.t.map(nm).join('・')}` : '';
   if (e.k === 'chombo') return e.s === D ? '親の満貫払い（4,000オール）' : '満貫払い（親 4,000・子 2,000）';
   if (e.k === 'move') return `${nm(e.f)} → ${nm(e.t)}  ${fmtScore(e.n)}点`;
   return '';
+}
+
+/* ---------- 局の成績（点棒モードで記録した試合から。key は名前の nameKey） ----------
+   hands: 局の数（受け渡し・チョンボは数えない）、agari: アガリ、tsumo: ツモ、houju: 放銃、riichi: リーチ、
+   draws: 流局、tenpai: 流局のときテンパイ、winSum: アガリの点の合計（本場・供託は含まない）、
+   dealSum: 放銃した点の合計、yakuman: 役満、best: いちばん大きいアガリ { pts, name, t } */
+function tbPlayerStats(sessions, key) {
+  const st = { games: 0, hands: 0, agari: 0, tsumo: 0, houju: 0, riichi: 0, draws: 0, tenpai: 0, winSum: 0, dealSum: 0, yakuman: 0, best: null };
+  sessions.forEach(s => s.games.forEach(g => {
+    if (!g.log) return;
+    const p = [0, 1, 2, 3].find(i => nameKey(displayName(s.names[i], i)) === key);
+    if (p === undefined) return;
+    const seat = g.log.seats.indexOf(p), kiri = g.log.opt.kiriage;
+    const R = tbRun(Object.assign({ riichi: [] }, g.log));
+    st.games++;
+    const win = (pts, pt) => {
+      st.agari++; st.winSum += pts;
+      if (pt === 'yaku' || pt === 'yaku2') st.yakuman++;
+      if (!st.best || pts > st.best.pts) st.best = { pts, name: tbPtName(pt, kiri), t: gameTime(s, g) };
+    };
+    R.steps.forEach(x => {
+      const e = x.ev;
+      if (e.k === 'move' || e.k === 'chombo') return;
+      st.hands++;
+      if (e.r && e.r.indexOf(seat) >= 0) st.riichi++;
+      if (e.k === 'ron') {
+        e.w.forEach((w, j) => { if (w === seat) win(tbRonPay(e.p[j], w === x.dealer, kiri), e.p[j]); });
+        if (e.f === seat) { st.houju++; e.w.forEach((w, j) => { st.dealSum += tbRonPay(e.p[j], w === x.dealer, kiri); }); }
+      } else if (e.k === 'tsumo' && e.w === seat) {
+        const t = tbTsumoPay(e.p, seat === x.dealer, kiri);
+        st.tsumo++; win(t.all ? t.all * 3 : t.ko * 2 + t.oya, e.p);
+      } else if (e.k === 'draw') {
+        st.draws++; if (e.t.indexOf(seat) >= 0) st.tenpai++;
+      }
+    });
+  }));
+  return st;
 }

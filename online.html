@@ -100,12 +100,14 @@
     </div>
   </header>
 
-  <!-- ホストが点棒モードのときだけ出る -->
+  <!-- ホストが点棒モードのときだけ出る（そのあいだは、下の画面はかくす） -->
   <div class="tb-live" id="live-panel" hidden>
-    <div class="tb-live-head"><h2>点棒モード</h2><span class="head-note" id="live-note">ホストのスマホと同じ点数です</span></div>
-    <div id="live-main"></div>
+    <div class="tb-live-head"><h2>点棒モード</h2><span class="head-note" id="live-note"></span></div>
+    <div id="live-seat"></div>
+    <div id="live-main" hidden></div>
   </div>
 
+  <div id="t-rest">
   <div class="card">
     <div class="card-head">
       <h2>総合順位</h2>
@@ -138,6 +140,7 @@
   <div class="end-actions">
     <button type="button" class="btn" id="b-save">自分の履歴に保存</button>
     <button type="button" class="link" id="b-quit">退出する</button>
+  </div>
   </div>
 </section>
 

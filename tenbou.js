@@ -6,7 +6,9 @@
  *   o = { names(): メンバーの名前[4], canEdit(): 入力できるか, host: 前の局を直せるか,
  *         act(a): 入力を渡す, footer(live, run): 下に出すもの, me(): 自分のメンバー番号（参加画面）, segKey }
  *   a = { x:'hand', ev } | { x:'edit', i, ev } | { x:'del', i } | { x:'undo' } | { x:'riichi', s, on }  （どれも id・b = いまの局数 つき）
+ * Seat(root, o) … 自分のスマホの画面（自分の点数が主役。アガったら申告して、払う人が承諾する）
  * openGame(o) … 記録した試合の「点数の動き」（o = { title, log, names, game }）
+ * openResult(o) … 半荘が終わったときの結果（全員のスマホに出す）
  */
 (function () {
 'use strict';
@@ -71,6 +73,35 @@ function flowView(L, R, names, final) {
     h('p.hint', null, '2人のあいだで差し引きした点数です。リーチ棒は、それを取った人に渡ったものとして数えます。'));
 }
 
+// 翻・符（点数を見ながらえらぶ）。cur = いまの点数、set(p) でえらぶ
+function hanFuPicker(cur, isD, tsumo, kiri, set) {
+  const han = Array.isArray(cur) ? cur[0] : 0;
+  const hans = [1, 2, 3, 4].map(n => h('button.tb-han', { type: 'button', class: han === n ? 'on' : null, 'aria-pressed': han === n ? 'true' : 'false',
+    onclick: () => set([n, han && tbFuOk(n, cur[1], tsumo) ? cur[1] : 30]) }, h('b', null, n + '翻')))
+    .concat(TB_LIMITS.map(l => h('button.tb-han', { type: 'button', class: cur === l.id ? 'on' : null, 'aria-pressed': cur === l.id ? 'true' : 'false', 'aria-label': `${l.name} ${tbPayText(l.id, isD, tsumo, kiri)}`, onclick: () => set(l.id) },
+      h('b', null, l.short), h('small', null, tbPayText(l.id, isD, tsumo, kiri)))));
+  const fus = han ? h('div.tb-fus', { role: 'group', 'aria-label': '符' }, TB_FU.map(x => {
+    const ok = tbFuOk(han, x, tsumo);
+    return h('button.tb-fu', { type: 'button', class: cur[1] === x ? 'on' : null, disabled: !ok, 'aria-pressed': cur[1] === x ? 'true' : 'false', onclick: () => set([han, x]) },
+      h('b', null, x + '符'), h('small', null, ok ? tbPayText([han, x], isD, tsumo, kiri) : '―'));
+  })) : null;
+  return h('div.tb-ptp', null, h('div.tb-hans', { role: 'group', 'aria-label': '翻' }, hans), fus);
+}
+function segTabs(cur, items, pick) {
+  return h('div.seg', { role: 'tablist' }, items.map(([k, t]) => h('button', { type: 'button', role: 'tab', class: cur === k ? 'on' : null, 'aria-selected': cur === k ? 'true' : 'false', onclick: () => pick(k) }, t)));
+}
+// 点数が数えながら変わる（ref.raf にアニメーションの番号を入れる）
+function countUp(els, from, to, ref) {
+  if (reduced() || from.every((v, s) => v === to[s])) return;
+  const t0 = performance.now(), D = 650;
+  const step = t => {
+    const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3);
+    els.forEach((el, s) => { if (el) el.textContent = fmtScore(Math.round((from[s] + (to[s] - from[s]) * e) / 100) * 100); });
+    if (k < 1) ref.raf = requestAnimationFrame(step); else els.forEach((el, s) => { if (el) el.textContent = fmtScore(to[s]); });
+  };
+  ref.raf = requestAnimationFrame(step);
+}
+
 // 1局ぶんの点の動き（前 → 後）
 function deltaRows(st, w) {
   return h('div.tb-dl', null, SEATS.map(s => h('div.tb-dr', { style: { '--pc': w.pc(s) } },
@@ -85,12 +116,13 @@ function deltaRows(st, w) {
 ===================================================================== */
 const SEGS = { chart: '推移', log: '局の記録', flow: '点棒の流れ' };
 function Table(root, o) {
-  let L = null, R = null, shown = null, raf = 0, seg = 'chart';
+  let L = null, R = null, shown = null, seg = 'chart';
+  const anim = { raf: 0 };
   try { const v = localStorage.getItem(o.segKey || 'mj_tb_seg'); if (SEGS[v]) seg = v; } catch (e) { /* 覚えられなくても動く */ }
   const act = a => o.act(Object.assign({ id: L.id, b: L.hands.length }, a));
 
-  function render(live, anim) {
-    cancelAnimationFrame(raf);
+  function render(live, animate) {
+    cancelAnimationFrame(anim.raf);
     L = live; clear(root);
     if (!L) { R = null; shown = null; return; }
     R = tbRun(L);
@@ -118,8 +150,10 @@ function Table(root, o) {
         edit ? h('button.tb-reach', { type: 'button', class: reach ? 'on' : null, 'aria-pressed': reach ? 'true' : 'false', 'aria-label': `${w.nm(s)} のリーチ`, onclick: () => act({ x: 'riichi', s, on: !reach }) }, h('i.stick'), 'リーチ')
           : (reach ? h('span.tb-reach-tag', null, h('i.stick'), 'リーチ') : null));
     })));
-    if (anim && shown && shown.id === L.id) countUp(scoreEls, shown.scores, now.scores);
+    if (animate && shown && shown.id === L.id) countUp(scoreEls, shown.scores, now.scores, anim);
     shown = { id: L.id, scores: now.scores.slice() };
+    // 申告の確認中（それぞれのスマホから）
+    if (L.claim && L.claim.st === 'wait' && o.claimBar) add(root, o.claimBar(L, R));
     // 入力
     if (edit) {
       root.appendChild(h('div.tb-acts', null,
@@ -138,19 +172,6 @@ function Table(root, o) {
     root.appendChild(h('div.card.tb-card', null, tabs, h('div', { role: 'tabpanel' }, pane)));
     if (o.footer) add(root, o.footer(L, R));
   }
-  // 点数が数えながら変わる
-  function countUp(els, from, to) {
-    if (reduced()) return;
-    if (from.every((v, s) => v === to[s])) return;
-    const t0 = performance.now(), D = 650;
-    const step = t => {
-      const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3);
-      els.forEach((el, s) => { el.textContent = fmtScore(Math.round((from[s] + (to[s] - from[s]) * e) / 100) * 100); });
-      if (k < 1) raf = requestAnimationFrame(step); else els.forEach((el, s) => { el.textContent = fmtScore(to[s]); });
-    };
-    raf = requestAnimationFrame(step);
-  }
-
   /* ---------- 局をタップ: くわしく・直す・消す ---------- */
   function openStep(k) {
     const st = R && R.steps[k]; if (!st) return;
@@ -230,20 +251,8 @@ function Table(root, o) {
       }, h('i', null, tbWindOf(s, dealer)), h('span', null, w.nm(s)))));
     }
     // 翻・符（点数を見ながらえらぶ）
-    function ptPicker(s, tsumo) {
-      const cur = f.p[s], isD = s === dealer, han = Array.isArray(cur) ? cur[0] : 0;
-      const set = p => { f.p[s] = p; re(); };
-      const hans = [1, 2, 3, 4].map(n => h('button.tb-han', { type: 'button', class: han === n ? 'on' : null, 'aria-pressed': han === n ? 'true' : 'false',
-        onclick: () => set([n, han && tbFuOk(n, cur[1], tsumo) ? cur[1] : 30]) }, h('b', null, n + '翻')))
-        .concat(TB_LIMITS.map(l => h('button.tb-han', { type: 'button', class: cur === l.id ? 'on' : null, 'aria-pressed': cur === l.id ? 'true' : 'false', 'aria-label': `${l.name} ${tbPayText(l.id, isD, tsumo, kiri)}`, onclick: () => set(l.id) },
-          h('b', null, l.short), h('small', null, tbPayText(l.id, isD, tsumo, kiri)))));
-      const fus = han ? h('div.tb-fus', { role: 'group', 'aria-label': '符' }, TB_FU.map(x => {
-        const ok = tbFuOk(han, x, tsumo);
-        return h('button.tb-fu', { type: 'button', class: cur[1] === x ? 'on' : null, disabled: !ok, 'aria-pressed': cur[1] === x ? 'true' : 'false', onclick: () => set([han, x]) },
-          h('b', null, x + '符'), h('small', null, ok ? tbPayText([han, x], isD, tsumo, kiri) : '―'));
-      })) : null;
-      return h('div.tb-ptp', null, h('div.tb-hans', { role: 'group', 'aria-label': '翻' }, hans), fus);
-    }
+    const ptPicker = (s, tsumo) => [tbDirect(f.p[s]) ? h('p.hint.flush', null, `点数で申告: ${tbPayText(f.p[s], s === dealer, tsumo, kiri)}（翻・符でえらび直せます）`) : null,
+      hanFuPicker(f.p[s], s === dealer, tsumo, kiri, p => { f.p[s] = p; re(); })];
     function reachRow(draw) {
       return [sec('リーチした人', draw ? 'リーチした人はテンパイにもなります' : null),
         pickRow('リーチした人', s => has(f.r, s), s => { const on = !has(f.r, s); f.r = toggle(f.r, s); if (draw && on && !has(f.t, s)) f.t = toggle(f.t, s); re(); })];
@@ -306,7 +315,7 @@ function Table(root, o) {
       const pot = st.potBefore + ((e.k === 'chombo' || e.k === 'move') ? 0 : (e.r || []).length);
       if ((e.k === 'ron' || e.k === 'tsumo') && pot) notes.push(`供託 ${fmtScore(pot * 1000)} → ${w.nm(e.k === 'tsumo' ? e.w : e.w[0])}`);
       if (e.k === 'draw' && pot) notes.push(`供託 ${fmtScore(pot * 1000)} は次の局へ`);
-      const next = r2.end ? (r2.end === 'tobi' ? '記録すると、飛びで終局です' : '記録すると、終局です')
+      const next = r2.end ? `記録すると、${r2.end === 'tobi' ? '飛びで' : ''}終局です${L0.noAuto ? '' : '（試合として自動で記録します）'}`
         : `次は ${tbHandName(r2.ri, r2.hb)}（親 ${w.nm(r2.dealer)}）${r2.yame ? '・アガリやめもできます' : ''}`;
       return h('div.tb-prev', null,
         h('div.tb-pv', null, SEATS.map(s => h('div', { style: { '--pc': w.pc(s) } }, h('span', null, w.nm(s)), h('b', { class: sgn(st.delta[s]) || null }, signed(st.delta[s]))))),
@@ -388,5 +397,352 @@ function optRows(opt, onChange) {
     optRow('西入', opt.west, [[false, 'なし'], [true, 'あり']], v => set('west', v), '南4局で返し点に届かなければ延長'));
 }
 
-window.MJTenbou = { Table, openGame, gameNodes, miniChart, seatTable, optRows, moveChart, stepList, flowView };
+/* =====================================================================
+   自分のスマホの画面（それぞれのスマホをつないだとき）
+   自分の点数を大きく、ほかの3人は卓の上の位置（対面・上家・下家）に出す。点数のほかは出さない。
+   アガったら自分のスマホで申告 → 払う人のスマホに承諾の画面が出て、承諾すると点数が動く。
+   o = { names(), me(): 自分のメンバー番号（-1 = 席なし）, act(a), host,
+         phone(seat): その席のスマホがつながっているか, proxy(): このスマホが代わりに承諾する席（ホスト: スマホのない人の分）,
+         menu(L, R): メニューに足すもの [[名前, 説明, fn, danger]], chooseSeat(): 席をえらぶ }
+   a = { x:'riichi', s, on } | { x:'claim', ev } | { x:'reply', cid, ok, ss:[席] } | { x:'cancel', cid } | { x:'pay', ev } | { x:'yame' }
+===================================================================== */
+const POS = { top: '対面', left: '上家', right: '下家' };
+function claimTitle(c, nm) {
+  const e = c.ev;
+  if (e.k === 'ron') return e.w.length > 1 ? `${e.w.map(nm).join('・')} のダブロン` : `${nm(e.w[0])} のロン`;
+  if (e.k === 'tsumo') return `${nm(e.w)} のツモ`;
+  if (e.k === 'draw') return '流局';
+  if (e.k === 'abort') { const a = TB_ABORTS.find(x => x.id === e.a); return `途中流局（${a ? a.name : ''}）`; }
+  return '';
+}
+function Seat(root, o) {
+  let L = null, R = null, shown = null, hands = null;
+  const anim = { raf: 0 }, opened = { approve: '', wait: '', yame: '', note: '' };
+  const act = a => o.act(Object.assign({ id: L.id, b: L.hands.length }, a));
+  const mySeat = () => (L ? L.seats.indexOf(o.me()) : -1);
+  const names = () => o.names();
+
+  function render(live, animate) {
+    cancelAnimationFrame(anim.raf);
+    const prevHands = L && live && L.id === live.id ? hands : null;
+    L = live; clear(root);
+    if (!L) { R = null; shown = null; hands = null; prompts(); return; }
+    R = tbRun(L); hands = L.hands.length;
+    const w = who(L, names()), now = tbNow(L, R), me = mySeat();
+    // 参加者の画面: 新しい局が記録されたら知らせる（ホストは取り消しのお知らせが出るので出さない）
+    if (!o.host && prevHands !== null && L.hands.length > prevHands) {
+      const st = R.steps[R.steps.length - 1], d = me >= 0 ? st.delta[me] : 0;
+      U.toast(`${tbHandName(st.ri, st.hb)}: ${tbStepTitle(st, w.nm)}${me >= 0 && d ? `（あなた ${signed(d)}）` : ''}`, 3800);
+      if (me >= 0 && d) U.buzz();
+    }
+    if (me < 0) { noSeat(w, now); prompts(); return; }
+    const last = R.steps[R.steps.length - 1] || null, els = [];
+    const opp = (s, pos) => {
+      const oya = !R.end && s === R.dealer, reach = L.riichi.indexOf(s) >= 0;
+      els[s] = h('b.ps-o-score', null, fmtScore(now.scores[s]));
+      return h('div.ps-opp.ps-' + pos, { class: [oya ? 'oya' : '', reach ? 'reach' : ''].join(' ').trim() || null, style: { '--pc': w.pc(s) },
+        'aria-label': `${POS[pos]} ${w.nm(s)} ${fmtScore(now.scores[s])}点${oya ? '・親' : ''}${reach ? '・リーチ' : ''}` },
+        h('div.ps-o-head', null, h('i.ps-wind', null, tbWindOf(s, R.dealer)), h('span.ps-o-name', null, w.nm(s)), o.phone && o.phone(s) ? h('i.ps-dot', { title: 'スマホでつながっています' }) : null),
+        els[s],
+        h('div.ps-o-foot', null, reach ? h('i.stick') : null, oya ? h('em', null, '親') : null));
+    };
+    root.appendChild(h('div.ps-table', null,
+      opp((me + 2) % 4, 'top'), opp((me + 3) % 4, 'left'),
+      h('div.ps-mid', null,
+        h('b', null, R.end ? '終局' : tbRoundName(R.ri)), R.end ? null : h('span', null, `${R.hb}本場`),
+        h('div.ps-pot', { 'aria-label': `供託 ${now.pot}本` }, sticks(now.pot), h('small', null, now.pot ? `供託 ${fmtScore(now.pot * 1000)}` : '供託なし'))),
+      opp((me + 1) % 4, 'right')));
+    const oya = !R.end && me === R.dealer, reach = L.riichi.indexOf(me) >= 0, d = last ? last.delta[me] : 0;
+    els[me] = h('b.ps-me-score', null, fmtScore(now.scores[me]));
+    root.appendChild(h('div.ps-me', { class: [oya ? 'oya' : '', reach ? 'reach' : ''].join(' ').trim() || null, style: { '--pc': w.pc(me) } },
+      h('div.ps-me-head', null, h('i.ps-wind', null, tbWindOf(me, R.dealer)), h('b', null, w.nm(me)), h('span', null, 'あなた'), oya ? h('em', null, '親') : null,
+        h('span.ps-rank', null, `${rankOf(now.scores, me)}位`)),
+      els[me],
+      h('div.ps-me-delta', { class: sgn(d) || null }, d ? `前の局 ${signed(d)}` : (reach ? 'リーチ中' : ' '))));
+    root.appendChild(h('div.ps-acts', null,
+      h('button.ps-act.reach', { type: 'button', class: reach ? 'on' : null, 'aria-pressed': reach ? 'true' : 'false', onclick: () => act({ x: 'riichi', s: me, on: !reach }) }, h('i.stick'), reach ? 'リーチ中' : 'リーチ'),
+      h('button.ps-act.agari', { type: 'button', onclick: () => openDeclare('agari') }, 'アガリ'),
+      h('button.ps-act', { type: 'button', onclick: () => openDeclare('draw') }, '流局'),
+      h('button.ps-act.more', { type: 'button', 'aria-label': 'メニュー', onclick: openMenu }, '⋯')));
+    const bar = statusBar(w, me);
+    if (bar) root.appendChild(bar);
+    if (animate && shown && shown.id === L.id) countUp(els, shown.scores, now.scores, anim);
+    shown = { id: L.id, scores: now.scores.slice() };
+    prompts();
+  }
+  // 席がない（見るだけ）: 全員の点数を小さく
+  function noSeat(w, now) {
+    root.appendChild(h('div.ps-noseat', null,
+      h('p', null, '自分の席をえらぶと、自分の点数が大きく出て、アガったときに自分のスマホから申告できます。'),
+      o.chooseSeat ? h('button.btn.primary', { type: 'button', onclick: o.chooseSeat }, '自分の席をえらぶ') : null));
+    root.appendChild(h('div.ps-list', null,
+      h('div.ps-li.head', null, h('span', null, R.end ? '終局' : tbHandName(R.ri, R.hb)), h('span', null, `供託 ${fmtScore(now.pot * 1000)}`)),
+      SEATS.map(s => h('div.ps-li', { style: { '--pc': w.pc(s) } }, h('i.ps-wind', null, tbWindOf(s, R.dealer)), h('span', null, w.nm(s)), L.riichi.indexOf(s) >= 0 ? h('i.stick') : null, h('b', null, fmtScore(now.scores[s]))))));
+  }
+  // 申告の確認中・差し戻し
+  function statusBar(w, me) {
+    const c = L.claim; if (!c) return null;
+    if (c.st !== 'wait') {
+      if (c.b !== L.hands.length) return null;
+      return h('div.ps-status.warn', null, c.st === 'no' ? `${w.nm(c.nb)} さんが「ちがう」を押しました（${claimTitle(c, w.nm)}）` : `申告が取り消されました（${claimTitle(c, w.nm)}）`);
+    }
+    const mine = approveSeats(c), claimer = tbClaimers(c).indexOf(me) >= 0;
+    return h('div.ps-status', null,
+      h('span', null, h('b', null, claimTitle(c, w.nm)), ' ', c.any || !c.need.length ? 'だれか1人の確認待ち' : c.need.map(s => `${w.nm(s)}${c.ok.indexOf(s) >= 0 ? ' ✓' : ' …'}`).join('・')),
+      mine.length ? h('button.pill.on', { type: 'button', onclick: () => openApprove(true) }, '確認する') : null,
+      claimer ? h('button.pill', { type: 'button', onclick: () => openWait(true) }, '待っています') : null);
+  }
+  // このスマホで承諾する席（自分と、ホストが代わりに承諾するスマホのない人）
+  function approveSeats(c) {
+    if (!c || c.st !== 'wait') return [];
+    const me = mySeat(), proxy = o.proxy ? o.proxy() : [];
+    const mine = c.need.filter(s => c.ok.indexOf(s) < 0 && (s === me || proxy.indexOf(s) >= 0) && tbClaimers(c).indexOf(s) < 0);
+    if (!c.any) return mine;
+    if (c.ok.length) return [];
+    return mine.indexOf(me) >= 0 ? [me] : mine.slice(0, 1);   // だれか1人の確認でよい
+  }
+
+  /* ---------- 前に出す画面（承諾・承諾待ち・アガリやめ）。開いたら同じものは何度も出さない ---------- */
+  function prompts() {
+    const kind = U.sheetKind();
+    const c = L ? L.claim : null, me = mySeat();
+    const mine = approveSeats(c);
+    if (mine.length) {
+      const key = c.id + JSON.stringify([c.ev, c.ok]);
+      if (kind === 'tb-approve') U.refillSheet(approveNodes(c, mine));
+      else if (opened.approve !== key) { opened.approve = key; openApprove(false); U.buzz(); }
+      return;
+    }
+    if (kind === 'tb-approve') U.closeSheet();
+    const waiting = c && c.st === 'wait' && me >= 0 && tbClaimers(c).indexOf(me) >= 0;
+    if (waiting) {
+      if (kind === 'tb-wait') U.refillSheet(waitNodes(c));
+      else if (opened.wait !== c.id) { opened.wait = c.id; openWait(false); }
+      return;
+    }
+    if (kind === 'tb-wait') U.closeSheet();
+    // 差し戻し・取り消し（申告した人に、1回だけ知らせる）
+    if (c && c.st !== 'wait' && c.b === (L ? L.hands.length : -1) && opened.note !== c.id + c.st && me >= 0 && tbClaimers(c).indexOf(me) >= 0) {
+      opened.note = c.id + c.st;
+      if (c.st === 'no') { U.toast(`${who(L, names()).nm(c.nb)} さんが「ちがう」を押しました。点数を見直して、もう一度申告してね`, 5000); U.buzz(); }
+    }
+    // オーラスの親がトップ: アガリやめにするか（親のスマホ・スマホがなければホスト）
+    if (L && R && R.yame && !R.end && !c) {
+      const proxy = o.proxy ? o.proxy() : [];
+      const key = L.id + ':' + L.hands.length;
+      if ((me === R.dealer || proxy.indexOf(R.dealer) >= 0) && opened.yame !== key && !kind) { opened.yame = key; openYame(); }
+    } else if (kind === 'tb-yame') U.closeSheet();
+  }
+  function openApprove(force) {
+    const c = L && L.claim, mine = approveSeats(c);
+    if (!mine.length) return;
+    U.openSheet('tb-approve', approveNodes(c, mine));
+    if (force) opened.approve = c.id + JSON.stringify([c.ev, c.ok]);
+  }
+  function approveNodes(c, mine) {
+    const w = who(L, names()), kiri = L.opt.kiriage, me = mySeat();
+    const detail = tbStepDetail({ ev: c.ev, dealer: R.dealer }, w.nm, kiri);
+    const pot = R.pot.length + L.riichi.length;
+    const reply = ok => { U.closeSheet(); act({ x: 'reply', cid: c.id, ok, ss: mine }); };
+    const amounts = mine.map(s => {
+      const n = tbPayOf(c.ev, s, R.dealer, R.hb, kiri);
+      return h('div.ps-ap-amt', null,
+        h('small', null, s === me ? 'あなたが払う点' : `${w.nm(s)} さん（スマホなし）が払う点`),
+        n ? [h('b', null, fmtScore(n)), h('span', null, '点')] : h('b.zero', null, '受け渡しなし'));
+    });
+    const notes = [];
+    if (c.ev.k === 'ron' || c.ev.k === 'tsumo') {
+      if (R.hb) notes.push(`${R.hb}本場（${c.ev.k === 'ron' ? fmtScore(300 * R.hb) : fmtScore(100 * R.hb) + 'ずつ'}）を含みます`);
+      if (pot) notes.push(`供託 ${fmtScore(pot * 1000)} は ${w.nm(c.ev.k === 'tsumo' ? c.ev.w : [1, 2, 3].map(d => (c.ev.f + d) % 4).find(x => c.ev.w.indexOf(x) >= 0))} さんへ`);
+    }
+    if (c.ev.k === 'draw') notes.push(c.ev.t.length && c.ev.t.length < 4 ? `テンパイ: ${c.ev.t.map(w.nm).join('・')}` : (c.ev.t.length ? '全員テンパイ' : '全員ノーテン'));
+    return [
+      h('div.sheet-head', null, h('h3', null, claimTitle(c, w.nm)), h('span.tb-sh-note', null, tbHandName(R.ri, R.hb))),
+      c.ev.k === 'ron' || c.ev.k === 'tsumo' ? h('p.ps-ap-from', null, `${tbClaimers(c).map(w.nm).join('・')} さんからの申告`) : h('p.ps-ap-from', null, `${w.nm(c.by)} さんからの申告`),
+      detail ? h('p.ps-ap-detail', null, detail) : null,
+      amounts,
+      notes.length ? h('p.ps-ap-note', null, notes.join('\n')) : null,
+      h('div.sheet-actions', null,
+        h('button.btn.primary', { type: 'button', onclick: () => reply(true) }, '承諾する'),
+        h('button.btn.danger', { type: 'button', onclick: () => reply(false) }, 'ちがう（差し戻す）'))
+    ];
+  }
+  function openWait(force) {
+    const c = L && L.claim; if (!c || c.st !== 'wait') return;
+    U.openSheet('tb-wait', waitNodes(c));
+    if (force) opened.wait = c.id;
+  }
+  function waitNodes(c) {
+    const w = who(L, names()), kiri = L.opt.kiriage;
+    const detail = tbStepDetail({ ev: c.ev, dealer: R.dealer }, w.nm, kiri);
+    return [
+      h('h3', null, '承諾を待っています'),
+      h('p.ps-ap-from', null, claimTitle(c, w.nm)),
+      detail ? h('p.ps-ap-detail', null, detail) : null,
+      h('div.ps-wait', null, c.need.length ? c.need.map(s => h('div', { class: c.ok.indexOf(s) >= 0 ? 'ok' : null, style: { '--pc': w.pc(s) } },
+        h('span', null, w.nm(s)), h('b', null, c.ok.indexOf(s) >= 0 ? '承諾 ✓' : (o.phone && !o.phone(s) ? 'ホストが確認中…' : '確認中…')))) : h('div', null, h('span', null, 'だれか1人が確認すると記録されます'))),
+      c.any ? h('p.hint', null, 'だれか1人が確認すると記録されます。') : null,
+      h('div.sheet-actions', null,
+        h('button.btn', { type: 'button', onclick: () => { U.closeSheet(); act({ x: 'cancel', cid: c.id }); } }, '申告を取り消す'),
+        h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる（そのまま待つ）'))
+    ];
+  }
+  function openYame() {
+    U.openSheet('tb-yame', [
+      h('h3', null, 'アガリやめにしますか？'),
+      h('p.sheet-text', null, 'オーラスの親で、トップです。ここで終局にすると、この半荘を試合として記録します。'),
+      h('div.sheet-actions', null,
+        h('button.btn.primary', { type: 'button', onclick: () => { U.closeSheet(); act({ x: 'yame' }); } }, 'ここで終局する'),
+        h('button.btn', { type: 'button', onclick: U.closeSheet }, '続ける'))
+    ]);
+  }
+
+  /* ---------- 申告する（アガリ・流局）、自分から払う（点棒を渡す・チョンボ） ---------- */
+  function openDeclare(mode) {
+    const me = mySeat();
+    if (!L || me < 0) return;
+    const pend = L.claim && L.claim.st === 'wait' ? L.claim : null;
+    if (pend && !(mode === 'agari' && pend.ev.k === 'ron')) { U.toast('ほかの人の申告を確認中です。少し待ってね'); return; }
+    if (pend && tbClaimers(pend).indexOf(me) >= 0) { openWait(true); return; }
+    const L0 = L, R0 = R, w = who(L0, names()), dealer = R0.dealer, kiri = L0.opt.kiriage, isD = me === dealer;
+    const others = SEATS.filter(s => s !== me);
+    const f = { k: 'ron', from: pend ? pend.ev.f : -1, how: 'hf', p: null, d: { r: 0, k: 0, o: 0, a: 0 }, sub: 'draw', t: L0.riichi.slice(), a: '', to: -1, n: 0 };
+    const re = () => U.refillSheet(body());
+    const refreshTail = () => { const t = $('tb-tail'); if (t) { clear(t); add(t, tail()); } };
+    const has = (a, s) => a.indexOf(s) >= 0;
+    const toggle = (a, s) => (has(a, s) ? a.filter(x => x !== s) : a.concat([s]).sort((x, y) => x - y));
+    const pickRow = (label, list, on, tap) => h('div.tb-pick' + (list.length === 3 ? '.three' : ''), { role: 'group', 'aria-label': label }, list.map(s => h('button.tb-pbtn', {
+      type: 'button', class: on(s) ? 'on' : null, 'aria-pressed': on(s) ? 'true' : 'false', style: { '--pc': w.pc(s) }, onclick: () => tap(s)
+    }, h('i', null, `${tbWindOf(s, dealer)}${s === me ? '' : '・' + POS[s === (me + 2) % 4 ? 'top' : (s === (me + 3) % 4 ? 'left' : 'right')]}`), h('span', null, s === me ? 'あなた' : w.nm(s)))));
+    function pt() {
+      if (f.how === 'hf') return f.p;
+      if (f.k === 'ron') return f.d.r ? { r: f.d.r } : null;
+      if (isD) return f.d.a ? { a: f.d.a } : null;
+      return f.d.k && f.d.o ? { k: f.d.k, o: f.d.o } : null;
+    }
+    function cand() {
+      let e = null;
+      if (mode === 'agari') {
+        const p = pt();
+        if (!p || (f.k === 'ron' && f.from < 0)) return null;
+        e = f.k === 'ron' ? { k: 'ron', w: [me], f: f.from, p: [p] } : { k: 'tsumo', w: me, p };
+      } else if (mode === 'draw') e = f.sub === 'draw' ? { k: 'draw', t: f.t } : (f.a ? { k: 'abort', a: f.a } : null);
+      else if (mode === 'move') e = f.to >= 0 ? { k: 'move', f: me, t: f.to, n: f.n } : null;
+      else if (mode === 'chombo') e = { k: 'chombo', s: me };
+      return e ? tbEvent(e) : null;
+    }
+    function waitText() {
+      if (mode === 'agari') return f.k === 'ron' && f.from < 0 ? '誰から（放銃した人）をえらんでね' : (f.how === 'hf' ? '点数（翻・符）をえらんでね' : '点数を100点単位で入れてね');
+      if (mode === 'draw') return '途中流局の種類をえらんでね';
+      if (mode === 'move') return f.to < 0 ? '渡す相手をえらんでね' : '点数を100点単位で入れてね';
+      return '';
+    }
+    function numField(key, label) {
+      const inp = h('input.numin', { type: 'number', inputmode: 'numeric', step: '100', min: '100', placeholder: '例: ' + ({ r: '3900', a: '2000', k: '1000', o: '2000' }[key]), 'aria-label': label });
+      if (f.d[key]) inp.value = String(f.d[key]);
+      inp.addEventListener('input', () => { const v = parseInt(inp.value, 10); f.d[key] = Number.isFinite(v) ? v : 0; refreshTail(); });
+      return h('label.field', null, h('span', null, label), inp);
+    }
+    function body() {
+      const out = [];
+      const title = { agari: 'アガリを申告', draw: '流局を申告', move: '点棒を渡す', chombo: 'チョンボ' }[mode];
+      out.push(h('div.sheet-head', null, h('h3', null, title, h('span.tb-sh-note', null, tbHandName(R0.ri, R0.hb))), h('button.pill', { type: 'button', onclick: U.closeSheet }, 'やめる')));
+      if (mode === 'agari') {
+        if (pend) out.push(h('p.note', null, `${claimTitle(pend, w.nm)}を確認中です。同じ人からのロンなら、ダブロンとして申告できます。`));
+        out.push(segTabs(f.k, pend ? [['ron', 'ロン']] : [['ron', 'ロン'], ['tsumo', 'ツモ']], k => { f.k = k; re(); }));
+        if (f.k === 'ron') out.push(sec('誰から？', '放銃した人'), pickRow('放銃した人', pend ? [pend.ev.f] : others, s => f.from === s, s => { f.from = s; re(); }));
+        out.push(sec('点数', isD ? (f.k === 'ron' ? '親のロン' : '親のツモ（オール）') : (f.k === 'ron' ? '子のロン' : '子のツモ（子・親）')));
+        out.push(h('div.ps-how', null, segTabs(f.how, [['hf', '翻・符でえらぶ'], ['num', '点数を入れる']], k => { f.how = k; re(); })));
+        if (f.how === 'hf') out.push(hanFuPicker(f.p, isD, f.k === 'tsumo', kiri, p => { f.p = p; re(); }));
+        else out.push(f.k === 'ron' ? h('div.ps-direct', null, numField('r', '放銃した人が払う点（本場はのぞく）'))
+          : (isD ? h('div.ps-direct', null, numField('a', '1人あたり（オール）')) : h('div.ps-direct.two', null, numField('k', '子が払う点'), numField('o', '親が払う点'))));
+        out.push(h('p.hint', null, '本場と供託（リーチ棒）は、自動で足します。'));
+      } else if (mode === 'draw') {
+        out.push(segTabs(f.sub, [['draw', '流局'], ['abort', '途中流局']], k => { f.sub = k; re(); }));
+        if (f.sub === 'draw') out.push(sec('テンパイの人', 'リーチした人はテンパイ。ノーテンの人が 3,000点を分けて払います'), pickRow('テンパイの人', SEATS, s => has(f.t, s), s => { f.t = toggle(f.t, s); re(); }));
+        else out.push(sec('途中流局の種類', '本場が1つ増えて、親はそのまま'), h('div.tb-chips', null, TB_ABORTS.map(a => h('button.tb-chip', { type: 'button', class: f.a === a.id ? 'on' : null, onclick: () => { f.a = a.id; re(); } }, a.name))));
+      } else if (mode === 'move') {
+        out.push(sec('誰に渡す？'), pickRow('受け取る人', others, s => f.to === s, s => { f.to = s; re(); }));
+        const inp = h('input.numin.tb-amt', { type: 'number', inputmode: 'numeric', step: '100', min: '100', placeholder: '点数（100点単位）', 'aria-label': '渡す点数' });
+        if (f.n) inp.value = String(f.n);
+        inp.addEventListener('input', () => { const v = parseInt(inp.value, 10); f.n = Number.isFinite(v) ? v : 0; refreshTail(); });
+        out.push(sec('点数'), h('div.tb-chips', null, [1000, 2000, 3000, 5000, 8000].map(v => h('button.tb-chip', { type: 'button', class: f.n === v ? 'on' : null, onclick: () => { f.n = v; re(); } }, fmtScore(v)))), inp);
+      } else if (mode === 'chombo') {
+        out.push(h('p.sheet-text', null, isD ? '親のチョンボは、満貫払い（4,000オール）です。その局はやり直しになります。' : 'チョンボは満貫払い（親に4,000、子に2,000ずつ）です。その局はやり直しになります。'));
+      }
+      out.push(h('div#tb-tail', null, tail()));
+      return out;
+    }
+    function tail() {
+      const e = cand();
+      const label = !e ? '送る' : (mode === 'agari' ? (e.k === 'ron' ? `${w.nm(e.f)} さんに送る` : '3人に送る') : (mode === 'draw' ? 'みんなに送る' : (mode === 'move' ? `${w.nm(e.t)} さんに渡す` : '満貫払いをする')));
+      return [preview(e), h('button.btn.primary', { type: 'button', disabled: !e, onclick: submit }, label),
+        h('p.ps-tail-note', null, mode === 'agari' || mode === 'draw' ? '払う人が「承諾」を押すと、点数が動きます' : 'すぐに点数が動きます')];
+    }
+    function preview(e) {
+      if (!e) return h('div.tb-prev.wait', null, waitText());
+      const ev = Object.assign({}, e);
+      if (e.k !== 'move' && L0.riichi.length) ev.r = L0.riichi.slice();
+      const r2 = tbRun(Object.assign({}, L0, { hands: L0.hands.concat([tbEvent(ev) || e]) })), st = r2.steps[r2.steps.length - 1];
+      return h('div.tb-prev', null,
+        h('div.tb-pv', null, SEATS.map(s => h('div', { class: s === me ? 'me' : null, style: { '--pc': w.pc(s) } }, h('span', null, s === me ? 'あなた' : w.nm(s)), h('b', { class: sgn(st.delta[s]) || null }, signed(st.delta[s]))))),
+        h('p.tb-pv-next', null, r2.end ? '承諾されると終局して、試合として記録します' : `次は ${tbHandName(r2.ri, r2.hb)}（親 ${w.nm(r2.dealer)}）`));
+    }
+    function submit() {
+      const e = cand(); if (!e) return;
+      U.closeSheet();
+      o.act({ id: L0.id, b: L0.hands.length, x: mode === 'agari' || mode === 'draw' ? 'claim' : 'pay', ev: e });
+    }
+    U.openSheet('tb-declare', body());
+  }
+
+  /* ---------- メニュー・記録 ---------- */
+  function openMenu() {
+    const items = [
+      ['記録を見る', '点数の推移・局の記録・点棒の流れ', openRecords],
+      ['点棒を渡す', 'あなたから誰かへ（罰符・ご祝儀など）', () => openDeclare('move')],
+      ['チョンボ', 'あなたの満貫払い（その局はやり直し）', () => openDeclare('chombo')]
+    ].concat(o.menu ? o.menu(L, R) : []);
+    U.openSheet('tb-menu', [
+      h('h3', null, 'メニュー'),
+      h('div.ps-menu', null, items.map(([t, sub, fn, danger]) => h('button.ps-mi', { type: 'button', class: danger ? 'danger' : null, onclick: () => { U.closeSheet(); fn(); } }, h('b', null, t), sub ? h('small', null, sub) : null))),
+      h('div.sheet-actions', null, h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
+    ]);
+  }
+  function openRecords() {
+    if (!L) return;
+    let seg = 'chart';
+    const nodes = () => [
+      h('h3', null, '記録', h('span.tb-sh-note', null, `${L.hands.length}局`)),
+      segTabs(seg, Object.keys(SEGS).map(k => [k, SEGS[k]]), k => { seg = k; U.refillSheet(nodes()); }),
+      seg === 'chart' ? moveChart(L, R, names()) : (seg === 'log' ? stepList(L, R, names(), null) : flowView(L, R, names(), null)),
+      h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
+    ];
+    U.openSheet('tb-rec', nodes());
+  }
+
+  return { render, openDeclare, openRecords, prompts, get live() { return L; } };
+}
+
+/* =====================================================================
+   半荘が終わったとき（全員のスマホに出す）
+   o = { no: 第何試合, log, game: { scores, pts, ranks }, names, me: 自分のメンバー番号（-1 = なし）, actions: 下に足すボタン }
+===================================================================== */
+function openResult(o) {
+  const g = o.game, parts = gameNodes({ log: o.log, names: o.names, game: g });
+  const top = [0, 1, 2, 3].filter(i => g.ranks[i] === 1).map(i => o.names[i]).join('・');
+  const me = Number.isInteger(o.me) && o.me >= 0 ? o.me : -1;
+  U.openSheet('tb-result', [
+    h('div.fin-hero', null,
+      h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
+      h('h3', null, '半荘が終わりました'),
+      h('p.fin-sub', null, `トップは ${top} さん`),
+      h('p.fin-meta', null, `第${o.no}試合として、局の記録ごと保存しました`)),
+    me >= 0 ? h('div.ps-res-me', null, h('small', null, 'あなた'), h('b', null, `${g.ranks[me]}位`), h('span', { class: sgn(g.pts[me]) || null }, `${fmtPt1(g.pts[me])}pt`), h('small', null, `${fmtScore(g.scores[me])}点`)) : null,
+    parts.slice(1, 4),
+    h('div.sheet-actions', null, o.actions || h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
+  ]);
+}
+
+window.MJTenbou = { Table, Seat, openGame, openResult, gameNodes, miniChart, seatTable, optRows, moveChart, stepList, flowView, claimTitle };
 })();

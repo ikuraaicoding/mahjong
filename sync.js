@@ -166,10 +166,11 @@ function validateRec(o, count, rule) {
   return { ok: true, scores: o.s.slice(), result: r };
 }
 
+// p: 点棒モードでその人がえらんだメンバー（P1〜P4 = 0〜3、なし = -1）
 function cleanRoster(arr) {
   if (!Array.isArray(arr)) return null;
   return arr.slice(0, 8).filter(p => p && Number.isInteger(p.id)).map(p => ({
-    id: p.id, name: cleanName(p.name) || '?', ed: p.ed === true
+    id: p.id, name: cleanName(p.name) || '?', ed: p.ed === true, p: Number.isInteger(p.p) && p.p >= 0 && p.p <= 3 ? p.p : -1
   }));
 }
 

@@ -423,6 +423,62 @@ test('試合の記録: 局ごとの記録（log）を残す・おかしければ
   eq('log' in L.sanitizeGame({ id: 'a', pts: [10, 20, -10, -20] }), false);
 });
 
+test('点数で申告: ロン・子のツモ・親のツモ', () => {
+  const r = run([{ k: 'ron', w: [1], f: 2, p: [{ r: 5200 }] }, { k: 'tsumo', w: 1, p: { a: 2600 } }, { k: 'tsumo', w: 3, p: { k: 1300, o: 2600 } }]);
+  eq(r.steps[0].delta, [0, 5200, -5200, 0]);
+  eq(r.steps[1].delta, [-2600, 7800, -2600, -2600]);   // 東2局（親は南家）の親のツモ 2,600オール
+  eq(r.steps[2].delta, [-1400, -2700, -1400, 5500]);   // 東2局1本場: 子のツモ 1,300・2,600＋1本場
+  eq(L.tbStepDetail(r.steps[0], s => 'P' + s, false), '5,200（放銃 P2）');
+  eq(L.tbCleanLive(live([{ k: 'ron', w: [1], f: 2, p: [{ k: 100, o: 200 }] }])), null);   // ロンにツモの形は使えない
+  eq(L.tbCleanLive(live([{ k: 'ron', w: [1], f: 2, p: [{ r: 150 }] }])), null);
+  ok(L.tbCleanLive(live([{ k: 'tsumo', w: 1, p: { k: 1300, o: 2600 } }])));
+});
+test('払う人と払う点（申告の承諾に使う）', () => {
+  eq(L.tbPayers({ k: 'ron', w: [0, 2], f: 3, p: [[1, 30], [1, 30]] }), [3]);
+  eq(L.tbPayers({ k: 'tsumo', w: 2, p: 'man' }), [0, 1, 3]);
+  eq(L.tbPayers({ k: 'draw', t: [1] }), [0, 2, 3]);
+  eq(L.tbPayers({ k: 'draw', t: [] }), []);
+  eq(L.tbPayers({ k: 'abort', a: '9' }), []);
+  const dbl = { k: 'ron', w: [0, 2], f: 3, p: [[2, 30], [1, 30]] };
+  eq(L.tbPayOf(dbl, 3, 2, 2, false), 2000 + 600 + 1500 + 600);
+  eq([0, 1, 3].map(s => L.tbPayOf({ k: 'tsumo', w: 2, p: 'man' }, s, 1, 1, false)), [2100, 4100, 2100]);
+  eq(L.tbPayOf({ k: 'draw', t: [0, 1] }, 2, 0, 0, false), 1500);
+  eq(L.tbPayOf({ k: 'chombo', s: 1 }, 1, 1, 0, false), 12000);
+});
+test('申告: 検査と、承諾がそろったか', () => {
+  const c = { id: 'c1', b: 2, ev: { k: 'tsumo', w: 1, p: 'man' }, by: 1, need: [0, 2, 3], ok: [3, 0], any: false, st: 'wait' };
+  const x = L.tbCleanClaim(c);
+  eq(x.ok, [0, 3]); ok(!L.tbClaimDone(x));
+  x.ok.push(2); ok(L.tbClaimDone(x));
+  ok(L.tbClaimDone(L.tbCleanClaim({ id: 'c2', b: 0, ev: { k: 'draw', t: [] }, by: 0, need: [], ok: [], any: true, st: 'wait' })));
+  ok(!L.tbClaimDone(L.tbCleanClaim({ id: 'c3', b: 0, ev: { k: 'draw', t: [] }, by: 0, need: [1, 2], ok: [], any: true, st: 'wait' })));
+  ok(!L.tbClaimDone(L.tbCleanClaim(Object.assign({}, c, { ok: [0, 2, 3], st: 'no' }))));
+  eq(L.tbCleanClaim(Object.assign({}, c, { ev: { k: 'tsumo', w: 9, p: 'man' } })), null);
+  eq(L.tbCleanClaim(Object.assign({}, c, { st: 'x' })), null);
+  eq(L.tbClaimers({ ev: { k: 'ron', w: [0, 2], f: 3, p: [[1, 30], [1, 30]] }, by: 2 }), [0, 2]);
+  // 申告は半荘といっしょに残る。おかしな申告だけ捨てる
+  eq(L.tbCleanLive(live([], { claim: c })).claim.by, 1);
+  eq(L.tbCleanLive(live([], { claim: { id: 'z' } })).claim, null);
+  eq('claim' in L.tbLogOf(live([], { claim: c })), false);
+});
+test('局の成績（アガリ率・放銃率・リーチ率・打点）', () => {
+  const sess = { id: 's', names: ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], startedAt: 1, endedAt: 2, games: [
+    { id: 'g1', at: 5, pts: [0, 0, 0, 0], log: L.tbLogOf(live(H4)) },
+    { id: 'g2', at: 6, pts: [0, 0, 0, 0] }
+  ] };
+  const st = L.tbPlayerStats([sess], L.nameKey('ジロウ'));   // 席2: 東1でロン 3,900、東3で親のダブロン 1翻30符 1,500
+  eq([st.games, st.hands, st.agari, st.tsumo, st.houju, st.riichi, st.draws, st.tenpai], [1, 4, 2, 0, 0, 0, 1, 1]);
+  eq(st.winSum, 3900 + 1500); eq(st.best.pts, 3900); eq(st.best.name, '3翻30符');
+  const hk = L.tbPlayerStats([sess], L.nameKey('ハナコ'));   // 席1: 東1で放銃（リーチ）、東2で親の満貫ツモ
+  eq([hk.agari, hk.tsumo, hk.houju, hk.riichi, hk.winSum, hk.dealSum], [1, 1, 1, 1, 12000, 3900]);
+  eq(L.tbPlayerStats([sess], L.nameKey('だれか')).games, 0);
+});
+
+test('参加者の一覧: えらんだメンバー（p）を受け取る・おかしければ -1', () => {
+  const r = L.cleanRoster([{ id: 0, name: 'ホスト', ed: true, p: 2 }, { id: 1, name: 'A', p: 9 }, { id: 2, name: 'B' }]);
+  eq(r.map(x => x.p), [2, -1, -1]);
+});
+
 console.log(failures.join('\n'));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

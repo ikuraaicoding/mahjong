@@ -41,7 +41,7 @@ $('name').value = myName; $('name-ready').value = myName;
 
 function show(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
-  if (id !== 's-table') document.body.classList.remove('seat-fill');
+  if (id !== 's-table') document.body.classList.remove('seat-fill', 'tb-mode');
   window.scrollTo(0, 0);
 }
 function menuErr(msg) { $('menu-err').textContent = msg || ''; }
@@ -164,6 +164,7 @@ function renderLive(anim) {
   $('t-rest').hidden = on;   // 点棒モードのあいだは、点数の画面だけにする（対局の成績はメニューから）
   $('live-seat').hidden = !on || table;
   $('live-main').hidden = !table;
+  document.body.classList.toggle('tb-mode', on);   // 点棒モードの画面（横向きにすると、横長の卓になる）
   document.body.classList.toggle('seat-fill', on && !table && myMember() >= 0);   // 自分の画面: 卓を画面いっぱいに、ボタンを下に
   tbSeatView.render(on && !table ? live : null, anim);
   tbView.render(table ? live : null, anim);

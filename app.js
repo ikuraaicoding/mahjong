@@ -158,6 +158,7 @@ function showScreen(name) {
   document.body.classList.toggle('tb-mode', name === 'tenbou');
   if (name !== 'tenbou') document.body.classList.remove('seat-fill');
   U.wake(name === 'tenbou', 'tenbou');
+  orient(name === 'tenbou');
   const tab = name === 'detail' ? 'history' : name;
   document.querySelectorAll('.tab').forEach(t => {
     const on = t.id === 'tab-' + tab;
@@ -174,6 +175,13 @@ function showScreen(name) {
 }
 
 function renderAll() { renderPlay(false); refreshKnownNames(); }
+// 画面の向き: 点棒モードは横向きにもできる。ほかの画面は縦のまま
+// （向きを決められる端末だけ。ホーム画面に追加した Android など。できない端末では、スマホの向きのまま）
+function orient(free) {
+  const so = screen.orientation;
+  if (!so || typeof so.lock !== 'function') return;
+  try { const p = so.lock(free ? 'any' : 'portrait'); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 決められない端末 */ }
+}
 
 function refreshKnownNames() {
   const set = new Set();
@@ -1353,10 +1361,10 @@ function renderTbSetup() {
   if (!tb.setup) tb.setup = { seats: tb.prev.seats.slice(), opt: tbOpt(tb.prev.opt), mode: tb.me >= 0 || (share.room && share.room.peers.size) ? 'me' : 'all', me: tbGuessMe() };
   const S = tb.setup, names = names4(), rule = state.rule, ok = tbStartOk(rule) && (S.mode === 'all' || S.me >= 0);
   const guests = share.room ? share.room.peers.size : 0;
-  add(clear($('tb-main')), [
+  add(clear($('tb-main')), h('div.tb-setup', null, [
     h('div.tb-intro', null,
       h('div.tb-intro-ic', { 'aria-hidden': 'true' }, h('i.stick'), h('i.stick'), h('i.stick')),
-      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。')),
+      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。スマホを横にすると、横向きの画面になります。')),
     card('このスマホの画面', null, [
       h('div.tb-viewopts.tb-viewseg', { role: 'radiogroup', 'aria-label': 'このスマホの画面' },
         [['me', '自分の点数', 'それぞれのスマホで、アガリを申告・承諾する', TB_MODE_ICON.me], ['all', '全員の点数', 'この1台で、全員の分を入れる（記録係）', TB_MODE_ICON.all]].map(([k, t, sub, d]) =>
@@ -1380,7 +1388,7 @@ function renderTbSetup() {
     h('button.btn.primary', { type: 'button', disabled: !ok, onclick: tbStart }, 'この席で始める'),
     !tbStartOk(rule) ? h('p.err', null, '設定のルールの持ち点を、100点単位（1,000〜200,000点）にしてください') : (S.mode === 'me' && S.me < 0 ? h('p.hint.center', null, '「あなたはどの人？」をえらんでください') : null),
     h('button.link', { type: 'button', onclick: closeTenbou }, '対局画面にもどる')
-  ]);
+  ]));
 }
 function tbSeatTap(k) {
   const S = tb.setup; if (!S) return;

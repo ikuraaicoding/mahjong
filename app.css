@@ -936,6 +936,7 @@ body.seat-fill #toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
   .fin-crown { width: 46px; height: 46px; margin: 0 auto 8px; font-size: 23px; }
   .tb-ebody { display: grid; grid-template-columns: minmax(0, 1fr) 236px; column-gap: 18px; align-items: start; }
   #tb-tail { position: sticky; top: 4px; bottom: auto; margin: 0; padding: 4px 0 0; border: 0; background: none; box-shadow: none; }
+  #tb-tail .tb-pv { grid-template-columns: 1fr 1fr; gap: 8px 10px; }
   .ps-ap-body { display: grid; grid-template-columns: minmax(0, 1fr) 230px; column-gap: 20px; align-items: center; }
   .ps-ap-body .sheet-actions { margin-top: 0; }
   .ps-menu { grid-template-columns: 1fr 1fr; }

@@ -450,26 +450,28 @@ function Seat(root, o) {
         els[s],
         h('div.ps-o-foot', null, reach ? h('i.stick') : null, oya ? h('em', null, '親') : null));
     };
+    // 卓を上から見たように: 対面・上家・下家と、手前に自分（自分の点数がいちばん大きい）
+    const oya = !R.end && me === R.dealer, reach = L.riichi.indexOf(me) >= 0, d = last ? last.delta[me] : 0;
+    els[me] = h('b.ps-me-score', null, fmtScore(now.scores[me]));
     root.appendChild(h('div.ps-table', null,
       opp((me + 2) % 4, 'top'), opp((me + 3) % 4, 'left'),
       h('div.ps-mid', null,
         h('b', null, R.end ? '終局' : tbRoundName(R.ri)), R.end ? null : h('span', null, `${R.hb}本場`),
         h('div.ps-pot', { 'aria-label': `供託 ${now.pot}本` }, sticks(now.pot), h('small', null, now.pot ? `供託 ${fmtScore(now.pot * 1000)}` : '供託なし'))),
-      opp((me + 1) % 4, 'right')));
-    const oya = !R.end && me === R.dealer, reach = L.riichi.indexOf(me) >= 0, d = last ? last.delta[me] : 0;
-    els[me] = h('b.ps-me-score', null, fmtScore(now.scores[me]));
-    root.appendChild(h('div.ps-me', { class: [oya ? 'oya' : '', reach ? 'reach' : ''].join(' ').trim() || null, style: { '--pc': w.pc(me) } },
-      h('div.ps-me-head', null, h('i.ps-wind', null, tbWindOf(me, R.dealer)), h('b', null, w.nm(me)), h('span', null, 'あなた'), oya ? h('em', null, '親') : null,
-        h('span.ps-rank', null, `${rankOf(now.scores, me)}位`)),
-      els[me],
-      h('div.ps-me-delta', { class: sgn(d) || null }, d ? `前の局 ${signed(d)}` : (reach ? 'リーチ中' : ' '))));
+      opp((me + 1) % 4, 'right'),
+      h('div.ps-me', { class: [oya ? 'oya' : '', reach ? 'reach' : ''].join(' ').trim() || null, style: { '--pc': w.pc(me) } },
+        h('div.ps-me-head', null, h('i.ps-wind', null, tbWindOf(me, R.dealer)), h('b', null, w.nm(me)), h('span', null, 'あなた'), oya ? h('em', null, '親') : null,
+          h('span.ps-rank', null, `${rankOf(now.scores, me)}位`)),
+        els[me],
+        h('div.ps-me-delta', { class: sgn(d) || null }, d ? `前の局 ${signed(d)}` : (reach ? 'リーチ中' : ' ')))));
+    const bar = statusBar(w, me);
+    if (bar) root.appendChild(bar);
+    // ボタンは画面の下（親指の届くところ）
     root.appendChild(h('div.ps-acts', null,
       h('button.ps-act.reach', { type: 'button', class: reach ? 'on' : null, 'aria-pressed': reach ? 'true' : 'false', onclick: () => act({ x: 'riichi', s: me, on: !reach }) }, h('i.stick'), reach ? 'リーチ中' : 'リーチ'),
       h('button.ps-act.agari', { type: 'button', onclick: () => openDeclare('agari') }, 'アガリ'),
       h('button.ps-act', { type: 'button', onclick: () => openDeclare('draw') }, '流局'),
-      h('button.ps-act.more', { type: 'button', 'aria-label': 'メニュー', onclick: openMenu }, '⋯')));
-    const bar = statusBar(w, me);
-    if (bar) root.appendChild(bar);
+      h('button.ps-act.more', { type: 'button', onclick: openMenu }, h('span.ps-dots', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), 'メニュー')));
     if (animate && shown && shown.id === L.id) countUp(els, shown.scores, now.scores, anim);
     shown = { id: L.id, scores: now.scores.slice() };
     prompts();

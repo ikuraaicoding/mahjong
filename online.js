@@ -39,7 +39,11 @@ try { myName = cleanName(localStorage.getItem(KEY_NAME) || ''); } catch (e) { /*
 try { const s = parseInt(localStorage.getItem(KEY_SEAT), 10); if (s >= -1 && s <= 3) mySeat = s; } catch (e) { /* 同上 */ }   // -1 = 見るだけ（名前が同じでも席にしない）
 $('name').value = myName; $('name-ready').value = myName;
 
-function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); window.scrollTo(0, 0); }
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+  if (id !== 's-table') document.body.classList.remove('seat-fill');
+  window.scrollTo(0, 0);
+}
 function menuErr(msg) { $('menu-err').textContent = msg || ''; }
 function amEditor() { const me = roster.find(p => p.id === myId); return !!(inTable && me && me.ed); }
 // 自分の席: 選んだ席。選んでいなければ、自分の名前と同じメンバー（1人だけのとき）
@@ -160,6 +164,7 @@ function renderLive(anim) {
   $('t-rest').hidden = on;   // 点棒モードのあいだは、点数の画面だけにする（対局の成績はメニューから）
   $('live-seat').hidden = !on || table;
   $('live-main').hidden = !table;
+  document.body.classList.toggle('seat-fill', on && !table && myMember() >= 0);   // 自分の画面: 卓を画面いっぱいに、ボタンを下に
   tbSeatView.render(on && !table ? live : null, anim);
   tbView.render(table ? live : null, anim);
   $('live-note').textContent = !on ? '' : (myMember() >= 0 ? `${nm(myMember())} さんの画面` : (table ? '全員の画面（入力を許可されています）' : '見るだけ'));

@@ -479,6 +479,53 @@ test('参加者の一覧: えらんだメンバー（p）を受け取る・お�
   eq(r.map(x => x.p), [2, -1, -1]);
 });
 
+test('申告の流れ: ロン → 承諾 → 局の結果（リーチ棒つき）', () => {
+  const L1 = L.tbCleanLive(live([], { riichi: [1] }));
+  const a = L.tbClaimAdd(L1, { k: 'ron', w: [2], f: 1, p: [[3, 30]] }, 2, []);
+  ok(a.ok); eq([L1.claim.need, L1.claim.ok, L1.claim.any], [[1], [], false]);
+  eq(L.tbClaimReply(L1, 'zz', [1], true).why, 'stale');
+  eq(L.tbClaimReply(L1, L1.claim.id, [3], true).why, 'noperm');    // 払う人ではない
+  const r = L.tbClaimReply(L1, L1.claim.id, [1], true);
+  ok(r.ok && r.done);
+  const ev = L.tbClaimEvent(L1);
+  eq(ev, { k: 'ron', w: [2], f: 1, p: [[3, 30]], r: [1] });
+  L.tbPush(L1, ev);
+  eq([L1.hands.length, L1.riichi, L1.claim], [1, [], null]);
+  eq(L.tbRun(L1).scores, [25000, 20100, 29900, 25000]);
+});
+test('申告の流れ: ダブロンはまとめる・ほかの申告中は受けない・差し戻し', () => {
+  const L1 = L.tbCleanLive(live([]));
+  L.tbClaimAdd(L1, { k: 'ron', w: [2], f: 0, p: [[2, 30]] }, 2, []);
+  L.tbClaimReply(L1, L1.claim.id, [0], false);
+  eq([L1.claim.st, L1.claim.nb], ['no', 0]);
+  L.tbClaimAdd(L1, { k: 'ron', w: [2], f: 0, p: [[2, 30]] }, 2, []);
+  eq(L.tbClaimAdd(L1, { k: 'tsumo', w: 3, p: 'man' }, 3, []).why, 'busy');
+  ok(L.tbClaimAdd(L1, { k: 'ron', w: [1], f: 0, p: ['man'] }, 1, []).ok);
+  eq(L1.claim.ev, { k: 'ron', w: [1, 2], f: 0, p: ['man', [2, 30]] });   // 放銃した人から近い順
+  ok(L.tbClaimReply(L1, L1.claim.id, [0], true).done);
+});
+test('申告の流れ: ツモは3人・スマホのない人はいっしょに承諾・払う人のいない流局は1人で', () => {
+  const L1 = L.tbCleanLive(live([]));
+  L.tbClaimAdd(L1, { k: 'tsumo', w: 0, p: 'man' }, 0, [3]);
+  eq([L1.claim.need, L1.claim.ok], [[1, 2, 3], [3]]);
+  ok(!L.tbClaimReply(L1, L1.claim.id, [1], true).done);
+  ok(L.tbClaimReply(L1, L1.claim.id, [2], true).done);
+  const L2 = L.tbCleanLive(live([]));
+  L.tbClaimAdd(L2, { k: 'draw', t: [] }, 1, []);
+  eq([L2.claim.any, L2.claim.need], [true, [0, 2, 3]]);
+  ok(L.tbClaimReply(L2, L2.claim.id, [3, 0], true).done);
+  eq(L2.claim.ok, [3]);
+});
+test('自分から払うもの: 点棒を渡す・チョンボだけ', () => {
+  const L1 = L.tbCleanLive(live([], { riichi: [0, 3] }));
+  eq(L.tbSelfPay(L1, { k: 'move', f: 2, t: 1, n: 1000 }, 2), { k: 'move', f: 2, t: 1, n: 1000 });
+  eq(L.tbSelfPay(L1, { k: 'move', f: 1, t: 2, n: 1000 }, 2), null);
+  eq(L.tbSelfPay(L1, { k: 'chombo', s: 2 }, 2), { k: 'chombo', s: 2, r: [0, 3] });
+  eq(L.tbSelfPay(L1, { k: 'tsumo', w: 2, p: 'man' }, 2), null);
+  L.tbPush(L1, { k: 'move', f: 2, t: 1, n: 1000 });
+  eq(L1.riichi, [0, 3]);   // 受け渡しのあとも、リーチはそのまま
+});
+
 console.log(failures.join('\n'));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

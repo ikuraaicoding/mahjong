@@ -221,6 +221,57 @@ function tbClaimDone(c) {
 }
 // 申告した人（ダブロンなら、アガった人みんな）
 function tbClaimers(c) { return c.ev.k === 'ron' ? c.ev.w.slice() : [c.by]; }
+
+/* ---------- 申告の流れ（ホストと「ひとりで試す」で共通。L を書きかえる） ---------- */
+// 申告を受けつける。auto = 申告といっしょに承諾したことにする席（ホストが申告したときの、スマホのない人）
+// 同じ人からのロンが重なったら、ダブロンとしてまとめる（承諾はやり直し）
+function tbClaimAdd(L, ev, by, auto) {
+  auto = auto || [];
+  if (L.hands.length >= TB_MAX_HANDS) return { ok: false, why: 'full' };
+  const c0 = L.claim && L.claim.st === 'wait' && L.claim.b === L.hands.length ? L.claim : null;
+  if (c0) {
+    if (!(c0.ev.k === 'ron' && ev.k === 'ron' && c0.ev.f === ev.f && c0.ev.w.indexOf(ev.w[0]) < 0 && c0.ev.w.length < 3)) return { ok: false, why: 'busy' };
+    const ws = c0.ev.w.concat(ev.w).sort((x, y) => ((x - ev.f + 4) % 4) - ((y - ev.f + 4) % 4));
+    c0.ev = tbEvent({ k: 'ron', w: ws, f: ev.f, p: ws.map(s => (s === ev.w[0] ? ev.p[0] : c0.ev.p[c0.ev.w.indexOf(s)])) });
+    c0.ok = c0.need.filter(s => auto.indexOf(s) >= 0);
+    return { ok: true, c: c0 };
+  }
+  const payers = tbPayers(ev).filter(s => s !== by), any = !payers.length;
+  const need = any ? [0, 1, 2, 3].filter(s => s !== by) : payers;
+  let ok = need.filter(s => auto.indexOf(s) >= 0);
+  if (any && ok.length > 1) ok = ok.slice(0, 1);
+  L.claim = { id: newId(), b: L.hands.length, ev, by, need, ok, any, st: 'wait' };
+  return { ok: true, c: L.claim };
+}
+// 承諾（yes）・差し戻し。seats = 承諾する席（まだ承諾していない、払う人だけが数に入る）
+function tbClaimReply(L, cid, seats, yes) {
+  const c = L.claim;
+  if (!c || c.id !== cid || c.st !== 'wait') return { ok: false, why: 'stale' };
+  const ss = (Array.isArray(seats) ? seats : []).filter(s => tbIsSeat(s) && c.need.indexOf(s) >= 0 && c.ok.indexOf(s) < 0 && tbClaimers(c).indexOf(s) < 0);
+  if (!ss.length) return { ok: false, why: 'noperm' };
+  if (!yes) { c.st = 'no'; c.nb = ss[0]; return { ok: true, no: true, seat: ss[0] }; }
+  c.ok = c.ok.concat(c.any ? ss.slice(0, 1) : ss).sort((x, y) => x - y);
+  return { ok: true, done: tbClaimDone(c) };
+}
+// 承諾がそろった申告を、局の結果にする（リーチ棒は、そのときリーチしている人のもの）
+function tbClaimEvent(L) {
+  const ev = Object.assign({}, L.claim.ev);
+  if (L.riichi.length) ev.r = L.riichi.slice(); else delete ev.r;
+  return tbEvent(ev) || L.claim.ev;
+}
+// 自分から払うもの（点棒を渡す・チョンボ）なら、局の結果にして返す（ちがえば null）
+function tbSelfPay(L, ev, seat) {
+  if (!ev || !((ev.k === 'move' && ev.f === seat) || (ev.k === 'chombo' && ev.s === seat))) return null;
+  const e = Object.assign({}, ev);
+  if (e.k === 'chombo' && L.riichi.length) e.r = L.riichi.slice();   // その局のリーチ棒は戻す
+  return tbEvent(e);
+}
+// 局をひとつ足す（受け渡しは局の途中でもできるので、そのときリーチはそのまま）
+function tbPush(L, ev) {
+  L.hands.push(ev);
+  if (ev.k !== 'move') L.riichi = [];
+  L.claim = null;
+}
 // 進行中の半荘
 function tbCleanLive(o) {
   const L = tbCleanLog(o);

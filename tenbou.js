@@ -415,9 +415,13 @@ function claimTitle(c, nm) {
   if (e.k === 'abort') { const a = TB_ABORTS.find(x => x.id === e.a); return `途中流局（${a ? a.name : ''}）`; }
   return '';
 }
+let sheetOwner = 0, seatSeq = 0;   // いま開いているシートを開いた Seat（本番と「ひとりで試す」で、おたがいのシートを閉じないように）
 function Seat(root, o) {
   let L = null, R = null, shown = null, hands = null;
-  const anim = { raf: 0 }, opened = { approve: '', wait: '', yame: '', note: '' };
+  const sid = ++seatSeq, anim = { raf: 0 }, opened = { approve: '', wait: '', yame: '', note: '' };
+  const openS = (kind, nodes) => { U.openSheet(kind, nodes); sheetOwner = sid; };
+  // このSeatが開いたシートの種類（ほかのものが開いていれば 'other'）
+  const myKind = () => { const k = U.sheetKind(); return !k ? null : (sheetOwner === sid ? k : 'other'); };
   const act = a => o.act(Object.assign({ id: L.id, b: L.hands.length }, a));
   const mySeat = () => (L ? L.seats.indexOf(o.me()) : -1);
   const names = () => o.names();
@@ -504,7 +508,7 @@ function Seat(root, o) {
 
   /* ---------- 前に出す画面（承諾・承諾待ち・アガリやめ）。開いたら同じものは何度も出さない ---------- */
   function prompts() {
-    const kind = U.sheetKind();
+    const kind = myKind();
     const c = L ? L.claim : null, me = mySeat();
     const mine = approveSeats(c);
     if (mine.length) {
@@ -536,7 +540,7 @@ function Seat(root, o) {
   function openApprove(force) {
     const c = L && L.claim, mine = approveSeats(c);
     if (!mine.length) return;
-    U.openSheet('tb-approve', approveNodes(c, mine));
+    openS('tb-approve', approveNodes(c, mine));
     if (force) opened.approve = c.id + JSON.stringify([c.ev, c.ok]);
   }
   function approveNodes(c, mine) {
@@ -569,7 +573,7 @@ function Seat(root, o) {
   }
   function openWait(force) {
     const c = L && L.claim; if (!c || c.st !== 'wait') return;
-    U.openSheet('tb-wait', waitNodes(c));
+    openS('tb-wait', waitNodes(c));
     if (force) opened.wait = c.id;
   }
   function waitNodes(c) {
@@ -588,7 +592,7 @@ function Seat(root, o) {
     ];
   }
   function openYame() {
-    U.openSheet('tb-yame', [
+    openS('tb-yame', [
       h('h3', null, 'アガリやめにしますか？'),
       h('p.sheet-text', null, 'オーラスの親で、トップです。ここで終局にすると、この半荘を試合として記録します。'),
       h('div.sheet-actions', null,
@@ -693,7 +697,7 @@ function Seat(root, o) {
       U.closeSheet();
       o.act({ id: L0.id, b: L0.hands.length, x: mode === 'agari' || mode === 'draw' ? 'claim' : 'pay', ev: e });
     }
-    U.openSheet('tb-declare', body());
+    openS('tb-declare', body());
   }
 
   /* ---------- メニュー・記録 ---------- */
@@ -703,7 +707,7 @@ function Seat(root, o) {
       ['点棒を渡す', 'あなたから誰かへ（罰符・ご祝儀など）', () => openDeclare('move')],
       ['チョンボ', 'あなたの満貫払い（その局はやり直し）', () => openDeclare('chombo')]
     ].concat(o.menu ? o.menu(L, R) : []);
-    U.openSheet('tb-menu', [
+    openS('tb-menu', [
       h('h3', null, 'メニュー'),
       h('div.ps-menu', null, items.map(([t, sub, fn, danger]) => h('button.ps-mi', { type: 'button', class: danger ? 'danger' : null, onclick: () => { U.closeSheet(); fn(); } }, h('b', null, t), sub ? h('small', null, sub) : null))),
       h('div.sheet-actions', null, h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
@@ -718,7 +722,7 @@ function Seat(root, o) {
       seg === 'chart' ? moveChart(L, R, names()) : (seg === 'log' ? stepList(L, R, names(), null) : flowView(L, R, names(), null)),
       h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
     ];
-    U.openSheet('tb-rec', nodes());
+    openS('tb-rec', nodes());
   }
 
   return { render, openDeclare, openRecords, prompts, get live() { return L; } };
@@ -726,7 +730,7 @@ function Seat(root, o) {
 
 /* =====================================================================
    半荘が終わったとき（全員のスマホに出す）
-   o = { no: 第何試合, log, game: { scores, pts, ranks }, names, me: 自分のメンバー番号（-1 = なし）, actions: 下に足すボタン }
+   o = { no: 第何試合, log, game: { scores, pts, ranks }, names, me: 自分のメンバー番号（-1 = なし）, actions: 下に足すボタン, meta: 説明の文 }
 ===================================================================== */
 function openResult(o) {
   const g = o.game, parts = gameNodes({ log: o.log, names: o.names, game: g });
@@ -737,7 +741,7 @@ function openResult(o) {
       h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
       h('h3', null, '半荘が終わりました'),
       h('p.fin-sub', null, `トップは ${top} さん`),
-      h('p.fin-meta', null, `第${o.no}試合として、局の記録ごと保存しました`)),
+      h('p.fin-meta', null, o.meta || `第${o.no}試合として、局の記録ごと保存しました`)),
     me >= 0 ? h('div.ps-res-me', null, h('small', null, 'あなた'), h('b', null, `${g.ranks[me]}位`), h('span', { class: sgn(g.pts[me]) || null }, `${fmtPt1(g.pts[me])}pt`), h('small', null, `${fmtScore(g.scores[me])}点`)) : null,
     parts.slice(1, 4),
     h('div.sheet-actions', null, o.actions || h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))

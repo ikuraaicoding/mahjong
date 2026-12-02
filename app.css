@@ -809,3 +809,24 @@ button.tb-li:active { background: var(--surface-3); }
   .ps-o-score { font-size: 17px; }
   .ps-acts { grid-template-columns: 1fr 1.4fr 1fr 46px; gap: 6px; }
 }
+
+/* ----- ひとりで試す（点棒モードの練習） ----- */
+.tb-try { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; width: 100%; margin: 0 0 12px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--gold-line); background: var(--gold-soft); text-align: left; }
+.tb-try b { font-size: 14.5px; color: var(--gold-hi); }
+.tb-try small { grid-column: 1; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.tb-try span { grid-column: 2; grid-row: 1 / span 2; font-size: 24px; color: var(--gold); }
+.tb-try:active { filter: brightness(.95); }
+.pr-badge { justify-self: end; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--gold-line); font-size: 12px; font-weight: 800; letter-spacing: .1em; color: var(--gold-hi); background: var(--gold-soft); }
+.pr-label { margin: 0 2px 6px; font-size: 11.5px; font-weight: 800; letter-spacing: .06em; color: var(--text-2); }
+.pr-views { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pr-views button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 7px 4px 6px; border-radius: 12px; border: 1px solid var(--border-2); border-top: 3px solid var(--pc); background: var(--surface-2); }
+.pr-views button i { font: 700 11px var(--serif); font-style: normal; color: var(--text-3); }
+.pr-views button span { max-width: 100%; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-views button em { position: absolute; top: -9px; right: -3px; padding: 1px 6px; border-radius: 999px; font-style: normal; font-size: 9.5px; font-weight: 800; color: var(--gold-ink); background: var(--gold); }
+.pr-views button.on { border-color: var(--gold); border-top-color: var(--pc); background: var(--gold-soft); box-shadow: 0 0 0 1px var(--gold) inset; }
+.pr-views button.on span { color: var(--gold-hi); }
+.pr-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.pr-hint > span { flex: 1; min-width: 12em; }
+.pr-hint b { color: var(--text); }
+.pr-hint .pill { flex: none; }
+.pr-auto { min-height: 40px; margin: 2px 2px 8px; font-size: 12.5px; color: var(--text-2); }

@@ -25,7 +25,7 @@
       <div class="mark" aria-hidden="true">麻</div>
       <div class="brand-text">
         <div class="brand-title">麻雀精算</div>
-        <button type="button" class="brand-sub" id="play-sub" data-act="go" data-arg="settings" aria-label="ルールを変える"></button>
+        <button type="button" class="brand-sub" id="play-sub" data-act="openRule" aria-label="ルールを変える"></button>
       </div>
     </div>
     <div class="top-actions">
@@ -37,25 +37,20 @@
     </div>
   </header>
 
-  <div class="card">
-    <div class="card-head">
-      <h2>総合順位</h2>
-      <div class="head-actions"><button type="button" class="pill" data-act="openSeat">席決め</button><button type="button" class="pill" data-act="openMembers">メンバー</button></div>
-    </div>
-    <div class="board" id="board"></div>
+  <div class="card tight">
+    <div class="board" id="board" role="group" aria-label="総合順位"></div>
     <div class="board-hint" id="board-hint" hidden><span>まずはメンバーの名前を入れましょう。名前ごとに成績が残ります。</span><button type="button" class="pill on" data-act="openMembers">名前を入れる</button></div>
   </div>
 
-  <div class="card" id="input-panel">
-    <div class="card-head"><h2 id="input-title">第1試合</h2><span class="head-note">終局時の持ち点</span></div>
-    <div class="e-rows" id="entry-rows"></div>
-    <div class="draft-msg" id="draft-msg" aria-live="polite"></div>
-    <div class="keypad" id="keypad"></div>
-    <button type="button" class="btn primary" id="record-btn" data-act="record" disabled>記録する</button>
-    <button type="button" class="link" id="cancel-edit" data-act="cancelEdit" hidden>修正をやめる</button>
+  <!-- 持ち点は、下から出るシートで入れる（ui.js の EntrySheet） -->
+  <button type="button" class="btn primary open-entry" id="open-entry" data-act="openEntry">第1試合を入力する</button>
+  <div class="acts n3">
+    <button type="button" class="act" data-act="openMembers">メンバー</button>
+    <button type="button" class="act" data-act="openSeat">席決め</button>
+    <button type="button" class="act" data-act="finish">対局を終了</button>
   </div>
 
-  <div class="card">
+  <div class="card tight">
     <div class="seg" role="tablist" id="seg" aria-label="表示の切り替え">
       <button type="button" role="tab" data-seg="chart" aria-controls="pane-chart">推移</button>
       <button type="button" role="tab" data-seg="settle" aria-controls="pane-settle">精算</button>
@@ -66,19 +61,12 @@
     <div id="pane-log" role="tabpanel" hidden></div>
   </div>
 
-  <div class="end-actions">
-    <button type="button" class="btn" data-act="finish">対局を終了して保存</button>
-    <button type="button" class="link" data-act="discard">この対局を破棄する</button>
-  </div>
-
   <!-- 点棒モードの入口（ふだんの画面には出さず、いちばん下に置く） -->
-  <div class="tb-entry">
-    <button type="button" class="tb-entry-btn" id="tb-entry" data-act="openTenbou">
-      <span class="tb-entry-ic" aria-hidden="true"><i class="stick"></i><i class="stick"></i><i class="stick"></i></span>
-      <span class="tb-entry-txt"><b id="tb-entry-title">点棒モード</b><small id="tb-entry-sub">アガリを1局ずつ入れると、点数を自動で計算します</small></span>
-      <span class="tb-entry-go" aria-hidden="true">›</span>
-    </button>
-  </div>
+  <button type="button" class="tb-entry-btn" id="tb-entry" data-act="openTenbou">
+    <span class="tb-entry-ic" aria-hidden="true"><i class="stick"></i><i class="stick"></i></span>
+    <span class="tb-entry-txt"><b id="tb-entry-title">点棒モード</b><small id="tb-entry-sub"></small></span>
+    <span class="tb-entry-go" aria-hidden="true">›</span>
+  </button>
 </section>
 
 <!-- ===== 点棒モード（対局画面のいちばん下のボタンから開く） ===== -->
@@ -120,13 +108,12 @@
     <button type="button" role="radio" data-act="range" data-arg="month" data-range="month">今月</button>
   </div>
   <div id="season-box"></div>
+  <div id="stats-list"></div>
+  <div id="season-foot"></div>
   <div class="checks">
     <label class="check"><span>いま対局中の試合も含める</span><input type="checkbox" id="stats-cur" checked></label>
     <label class="check" id="stats-carry-row"><span>繰越ポイント（過去の累計）も含める</span><input type="checkbox" id="stats-carry" checked></label>
   </div>
-  <div id="stats-list"></div>
-  <p class="hint">名前をタップすると、ポイントの推移や、相手ごとの対戦成績が見られます。</p>
-  <div id="season-list"></div>
   <details class="fold"><summary>同じ名前のあつかい</summary><p class="hint">名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p></details>
 </section>
 
@@ -134,14 +121,14 @@
 <section id="screen-settings" class="screen" aria-label="設定">
   <div class="page-head"><h1 class="page-title">設定</h1></div>
 
-  <div class="card">
-    <div class="card-head"><h2>メンバー</h2></div>
+  <details class="card sec" id="sec-members">
+    <summary><h2>メンバー</h2><span class="sec-now" id="now-members"></span></summary>
     <div class="mem-list" id="set-members"></div>
     <p class="hint">同じ名前の人は、これまでの対局も合わせて累計されます。過去に使った名前は候補に出ます。</p>
-  </div>
+  </details>
 
-  <div class="card">
-    <div class="card-head"><h2>ルール</h2></div>
+  <details class="card sec" id="sec-rule">
+    <summary><h2>ルール</h2><span class="sec-now" id="now-rule"></span></summary>
     <select id="rule-preset" class="sel" aria-label="ルールのプリセット"></select>
     <div class="grid2 mt">
       <label class="field"><span>持ち点</span><input type="number" id="rule-start" class="numin" step="1000" inputmode="numeric"></label>
@@ -162,10 +149,10 @@
     <div class="rule-example" id="rule-example"></div>
     <p class="hint">変えたルールは、これから記録する試合に使われます。記録済みの試合はそのままです。</p>
     <details class="fold"><summary>端数と同点の計算について</summary><p class="hint">端数をまるめるときは、終局時の持ち点を1,000点単位にしてから計算します（五捨六入なら 32,500→32,000、32,600→33,000。マイナスの持ち点は絶対値でまるめます）。トップのポイントは、ほかの3人の合計から決まります。<br>「起家に近い人が上」は、メンバーの並び（P1→P4）を起家からの席順として扱います。</p></details>
-  </div>
+  </details>
 
-  <div class="card">
-    <div class="card-head"><h2>過去の累計（繰越）</h2></div>
+  <details class="card sec" id="sec-carry">
+    <summary><h2>過去の累計（繰越）</h2><span class="sec-now" id="now-carry"></span></summary>
     <div id="carry-list"></div>
     <div class="btn-row">
       <button type="button" class="btn sm" data-act="carryPaste">メモから取り込む</button>
@@ -173,19 +160,19 @@
     </div>
     <p class="hint">このアプリを使う前の累計ptを、名前ごとに入れておけます。成績画面の通算ptに足されます。</p>
     <details class="fold"><summary>くわしく</summary><p class="hint">平均順位などは、このアプリで記録した試合だけで計算します。同じ名前を入れ直すと上書きされます。</p></details>
-  </div>
+  </details>
 
-  <div class="card">
-    <div class="card-head"><h2>みんなで同期</h2></div>
+  <details class="card sec" id="sec-sync">
+    <summary><h2>みんなで同期</h2><span class="sec-now" id="now-sync"></span></summary>
     <p class="note">対局画面の右上の <b>共有</b> を押すと、全員のスマホに同じ卓が映ります。記録はこのスマホの対局にそのまま残るので、別の画面で保存する必要はありません。</p>
     <div class="stack mt">
       <button type="button" class="btn gold-line" data-act="openShare">この卓を共有する</button>
       <a class="btn" href="online.html">ほかの人の卓に参加する</a>
     </div>
-  </div>
+  </details>
 
-  <div class="card">
-    <div class="card-head"><h2>バックアップ</h2></div>
+  <details class="card sec" id="sec-backup">
+    <summary><h2>バックアップ</h2><span class="sec-now" id="now-backup"></span></summary>
     <div class="btn-row">
       <button type="button" class="btn sm gold-line" data-act="export">書き出し</button>
       <button type="button" class="btn sm" data-act="import">読み込み</button>
@@ -195,12 +182,12 @@
     <p class="hint">履歴と対局中のデータをファイルに保存できます。読み込みは今のデータに追加されます（同じ内容の対局は重複しません）。</p>
     <button type="button" class="btn sm mt" data-act="exportCsv">表計算ソフト用（CSV）に書き出す</button>
     <p class="hint">1試合を1行にした表です。Excel や Googleスプレッドシートで、自分たちの集計に使えます（読み込みには使えません）。</p>
-  </div>
+  </details>
 
-  <div class="card">
-    <div class="card-head"><h2>データについて</h2></div>
+  <details class="card sec" id="sec-data">
+    <summary><h2>データについて</h2><span class="sec-now" id="now-data"></span></summary>
     <p class="hint flush">データはこの端末のブラウザ内だけに保存されます。ブラウザのデータを消すと記録も消えるので、ときどき書き出してバックアップしてください。iPhoneは、Safariで開いているだけだと長期間使わないときにデータが消えることがあります。「ホーム画面に追加」して使うのがおすすめです。</p>
-  </div>
+  </details>
 </section>
 
 </div>

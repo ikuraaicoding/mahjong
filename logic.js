@@ -474,33 +474,84 @@ function sessionsInRange(sessions, range) {
   }).filter(Boolean);
 }
 
-/* ---------- シーズン（1月1日〜12月31日の1年） ----------
-   試合ごとの日時で分ける（年をまたいだ対局は、試合ごとにそれぞれの年へ入る）。
-   日時の分からない試合と繰越ポイントは、どのシーズンにも入らない */
+/* ---------- シーズン ----------
+   season = { id, name, members[4], from, to }
+     members: 4人の名前（表記ゆれは同じ人）。この4人がそろった卓の試合だけを数える（席順は問わない）
+     from / to: 'YYYY-MM-DD'（to の日も入る。'' は「決めない」）
+   1年ごとの全員の結果も yearSeason(年) で同じ形にする（members は null = だれが入っていてもよい）。
+   試合ごとの日時で分けるので、期間を決めたシーズンには日時の分からない試合は入らない。繰越ポイントはどれにも入らない */
+const SEASON_NAME_MAX = 24, SEASON_LIMIT = 200;
+// 'YYYY-MM-DD' の日の 0:00（add 日あと）。正しい日付でなければ null
+function dayTime(v, add) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof v === 'string' ? v : '');
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3] + (add || 0)).getTime();
+}
+function sanitizeSeason(o) {
+  if (!o || typeof o !== 'object' || !Array.isArray(o.members) || o.members.length !== 4) return null;
+  const members = o.members.map(n => String(n == null ? '' : n).trim().slice(0, 20));
+  if (members.some(n => n === '') || new Set(members.map(nameKey)).size !== 4) return null;
+  const name = String(o.name == null ? '' : o.name).trim().slice(0, SEASON_NAME_MAX);
+  if (name === '') return null;
+  let from = dayTime(o.from) === null ? '' : o.from, to = dayTime(o.to) === null ? '' : o.to;
+  if (from && to && from > to) { const x = from; from = to; to = x; }
+  return { id: safeId(o.id), name, members, from, to };
+}
+function sanitizeSeasons(arr) {
+  const seen = new Set();
+  return (Array.isArray(arr) ? arr : []).map(sanitizeSeason).filter(s => s && !seen.has(s.id) && seen.add(s.id)).slice(0, SEASON_LIMIT);
+}
+// 同じ内容のシーズンか（取り込み時の重複判定用）
+function seasonKey(s) { return JSON.stringify([s.name, s.members.map(nameKey).sort(), s.from, s.to]); }
+
 function seasonOf(ms) {
   const y = isNum(ms) ? new Date(ms).getFullYear() : NaN;
   return Number.isFinite(y) ? y : null;
 }
-function seasonName(year) { return `${year}シーズン`; }
-function seasonBounds(year) { return { from: new Date(year, 0, 1).getTime(), to: new Date(year + 1, 0, 1).getTime() }; }
-function seasonEnded(year, now) { return seasonBounds(year).to <= (now == null ? Date.now() : now); }
-// 試合のあるシーズン（新しい順）と、日時が分からずどこにも入らない試合の数
-function seasonList(sessions) {
+function yearSeason(year) { return { id: 'y' + year, name: `${year}年（全員）`, members: null, from: `${year}-01-01`, to: `${year}-12-31` }; }
+// 試合のある年（新しい順）と、日時が分からず年ごとの結果に入らない試合の数
+function seasonYears(sessions) {
   const set = new Set();
   let undated = 0;
   sessions.forEach(s => s.games.forEach(g => { const y = seasonOf(gameTime(s, g)); if (y === null) undated++; else set.add(y); }));
   return { years: Array.from(set).sort((a, b) => b - a), undated };
 }
+function seasonRange(s) {
+  if (!s.from && !s.to) return null;
+  return { from: s.from ? dayTime(s.from) : -Infinity, to: s.to ? dayTime(s.to, 1) : Infinity };
+}
+function seasonEnded(s, now) { return !!s.to && dayTime(s.to, 1) <= (now == null ? Date.now() : now); }
+// 期間の文字: 2026/1/1〜12/31
+function seasonPeriod(s) {
+  const f = (v, y) => { const p = v.split('-').map(Number); return (y ? p[0] + '/' : '') + p[1] + '/' + p[2]; };
+  if (!s.from && !s.to) return '期間の指定なし';
+  return (s.from ? f(s.from, true) : '') + '〜' + (s.to ? f(s.to, !s.from || s.from.slice(0, 4) !== s.to.slice(0, 4)) : '');
+}
+// シーズンに入る試合だけを残した対局の一覧
+function seasonSessions(sessions, season) {
+  let list = sessions;
+  if (season.members) {
+    const want = season.members.map(nameKey).sort().join('\n');
+    list = sessions.filter(s => s.names.map((n, i) => nameKey(displayName(n, i))).sort().join('\n') === want);
+  }
+  return sessionsInRange(list, seasonRange(season)).filter(s => s.games.length);
+}
 // 1シーズンの結果。stats は calcStats の並び（rank つき。同点は同順位）/ top は首位の人（同点なら複数）
-function seasonResult(sessions, year) {
-  const list = sessionsInRange(sessions, seasonBounds(year));
+function seasonResult(sessions, season) {
+  const list = seasonSessions(sessions, season);
   const stats = calcStats(list), totals = stats.map(x => x.total);
-  stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
-  return { year, sessions: list, games: list.reduce((a, s) => a + s.games.length, 0), stats, top: stats.filter(x => x.rank === 1) };
+  stats.forEach((x, i) => {
+    x.rank = rankOf(totals, i);
+    const m = (season.members || []).find(n => nameKey(n) === x.key);
+    if (m) x.name = m;   // シーズンで決めた書き方の名前で出す
+  });
+  return { season, sessions: list, games: list.reduce((a, s) => a + s.games.length, 0), stats, top: stats.filter(x => x.rank === 1) };
 }
 // シーズンの結果の文章（LINEなどに貼る用）
 function buildSeasonText(r, ended) {
-  return [`【${seasonName(r.year)}】${ended ? '最終結果' : '途中経過'}`, `${r.games}試合・${r.sessions.length}回の対局`, '']
+  return [`【${r.season.name}】${ended ? '最終結果' : '途中経過'}`, `${r.games}試合・${r.sessions.length}回の対局`, '']
     .concat(r.stats.map(x => `${x.rank}位 ${x.name}  ${fmtPt1(x.total)}pt（${x.games}試合・平均${x.avgRank.toFixed(2)}位）`)).join('\n');
 }
 

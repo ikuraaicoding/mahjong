@@ -460,12 +460,10 @@ function gameTime(s, g) { return isNum(g.at) ? g.at : sessionTime(s); }
 function chronological(sessions) {
   return sessions.map((s, i) => ({ s, i, t: sessionTime(s) })).sort((a, b) => (a.t || 0) - (b.t || 0) || b.i - a.i).map(x => x.s);
 }
-// 期間 'all' | 'year' | 'month' の範囲 [from, to)。'all' は null
-function rangeBounds(kind, now) {
+// 今月の範囲 [from, to)
+function monthBounds(now) {
   const d = new Date(now == null ? Date.now() : now);
-  if (kind === 'year') return { from: new Date(d.getFullYear(), 0, 1).getTime(), to: new Date(d.getFullYear() + 1, 0, 1).getTime() };
-  if (kind === 'month') return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() };
-  return null;
+  return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() };
 }
 // 期間内の試合だけを残した対局の一覧（日時の分からない試合は入れない）
 function sessionsInRange(sessions, range) {
@@ -474,6 +472,36 @@ function sessionsInRange(sessions, range) {
     const games = s.games.filter(g => { const t = gameTime(s, g); return t != null && t >= range.from && t < range.to; });
     return games.length ? Object.assign({}, s, { games }) : null;
   }).filter(Boolean);
+}
+
+/* ---------- シーズン（1月1日〜12月31日の1年） ----------
+   試合ごとの日時で分ける（年をまたいだ対局は、試合ごとにそれぞれの年へ入る）。
+   日時の分からない試合と繰越ポイントは、どのシーズンにも入らない */
+function seasonOf(ms) {
+  const y = isNum(ms) ? new Date(ms).getFullYear() : NaN;
+  return Number.isFinite(y) ? y : null;
+}
+function seasonName(year) { return `${year}シーズン`; }
+function seasonBounds(year) { return { from: new Date(year, 0, 1).getTime(), to: new Date(year + 1, 0, 1).getTime() }; }
+function seasonEnded(year, now) { return seasonBounds(year).to <= (now == null ? Date.now() : now); }
+// 試合のあるシーズン（新しい順）と、日時が分からずどこにも入らない試合の数
+function seasonList(sessions) {
+  const set = new Set();
+  let undated = 0;
+  sessions.forEach(s => s.games.forEach(g => { const y = seasonOf(gameTime(s, g)); if (y === null) undated++; else set.add(y); }));
+  return { years: Array.from(set).sort((a, b) => b - a), undated };
+}
+// 1シーズンの結果。stats は calcStats の並び（rank つき。同点は同順位）/ top は首位の人（同点なら複数）
+function seasonResult(sessions, year) {
+  const list = sessionsInRange(sessions, seasonBounds(year));
+  const stats = calcStats(list), totals = stats.map(x => x.total);
+  stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
+  return { year, sessions: list, games: list.reduce((a, s) => a + s.games.length, 0), stats, top: stats.filter(x => x.rank === 1) };
+}
+// シーズンの結果の文章（LINEなどに貼る用）
+function buildSeasonText(r, ended) {
+  return [`【${seasonName(r.year)}】${ended ? '最終結果' : '途中経過'}`, `${r.games}試合・${r.sessions.length}回の対局`, '']
+    .concat(r.stats.map(x => `${x.rank}位 ${x.name}  ${fmtPt1(x.total)}pt（${x.games}試合・平均${x.avgRank.toFixed(2)}位）`)).join('\n');
 }
 
 /* ---------- ひとりの成績のくわしい内容 ----------

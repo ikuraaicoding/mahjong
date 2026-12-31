@@ -172,14 +172,40 @@ test('calcStats: 名前ごとにまとめる', () => {
   ok(Math.abs(taro.avgPt - 47.2 / 3) < 1e-9);
   eq(taro.top2Rate, 2 / 3);
 });
-test('rangeBounds / sessionsInRange', () => {
-  const now = new Date(2026, 10, 30, 12).getTime();
-  const y = L.rangeBounds('year', now), m = L.rangeBounds('month', now);
-  eq(L.sessionsInRange([S1, S2], y).map(s => s.id), ['s1']);
-  eq(L.sessionsInRange([S1, S2], m).map(s => s.id), ['s1']);
-  eq(L.sessionsInRange([S1, S2], L.rangeBounds('month', new Date(2026, 11, 2).getTime())).length, 0);
-  eq(L.rangeBounds('all', now), null);
+test('monthBounds / seasonBounds / sessionsInRange', () => {
+  eq(L.sessionsInRange([S1, S2], L.seasonBounds(2026)).map(s => s.id), ['s1']);
+  eq(L.sessionsInRange([S1, S2], L.monthBounds(new Date(2026, 10, 30, 12).getTime())).map(s => s.id), ['s1']);
+  eq(L.sessionsInRange([S1, S2], L.monthBounds(new Date(2026, 11, 2).getTime())).length, 0);
   eq(L.sessionsInRange([S1, S2], null).length, 2);
+});
+test('シーズン: 区切りと、終わったかどうか', () => {
+  eq(L.seasonOf(new Date(2025, 11, 31, 23, 59, 59).getTime()), 2025);
+  eq(L.seasonOf(new Date(2026, 0, 1).getTime()), 2026);
+  eq([L.seasonOf(null), L.seasonOf(1e300)], [null, null]);
+  eq(L.seasonEnded(2025, new Date(2025, 11, 31, 23, 59).getTime()), false);
+  eq(L.seasonEnded(2025, new Date(2026, 0, 1).getTime()), true);
+});
+test('シーズン: 年をまたいだ対局は試合ごとに分け、日時の分からない試合は入れない', () => {
+  // 23:59 と 0:00 の試合
+  const nye = mkSession('nye', ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], [[45200, 31000, 18800, 5000], [12000, 38000, 30500, 19500]], R1030, new Date(2025, 11, 31, 23, 59).getTime());
+  const old = L.sessionFromLegacy({ title: 'むかし', date: '', names: ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], scores: [[10], [-10], [5], [-5]] });
+  const dated = L.sessionFromLegacy({ title: '日付あり', date: '2024/05/03 21:40', names: ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], scores: [[10], [-10], [5], [-5]] });
+  eq(L.seasonList([nye, old, dated, S1]), { years: [2026, 2025, 2024], undated: 1 });
+  const a = L.seasonResult([nye, old], 2025), b = L.seasonResult([nye, old], 2026);
+  eq([a.games, a.top.map(x => x.name), a.top[0].total], [1, ['タロウ'], 65.2]);
+  eq([b.games, b.top.map(x => x.name)], [1, ['ハナコ']]);
+  eq(tenthsSum(a.stats.map(x => x.total)), 0);
+  eq(L.seasonResult([nye], 2020), { year: 2020, sessions: [], games: 0, stats: [], top: [] });
+});
+test('シーズン: 同点は同順位、文章', () => {
+  const r = L.seasonResult([S1, S2], 2025);
+  eq(r.stats.map(x => x.rank), [1, 1, 3, 3]);
+  eq(r.top.length, 2);
+  const t = L.buildSeasonText(L.seasonResult([S1, S2], 2026), false).split('\n');
+  eq(t.slice(0, 3), ['【2026シーズン】途中経過', '2試合・1回の対局', '']);
+  eq(t.length, 7);
+  ok(/^1位 ハナコ  \+\d+\.\dpt（2試合・平均1\.50位）$/.test(t[3]), t[3]);
+  ok(L.buildSeasonText(r, true).startsWith('【2025シーズン】最終結果'));
 });
 test('parseDateText', () => {
   const t = L.parseDateText('2024/05/03 21:40');

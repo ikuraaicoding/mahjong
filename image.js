@@ -264,9 +264,9 @@ async function openResult(s) {
 /* シーズンの結果の画像。r = seasonResult の結果 / ended: 終わったシーズンか */
 async function openSeason(r, ended) {
   if (!r || !r.games) { U.toast('まだ試合がありません'); return; }
-  const title = seasonName(r.year);
+  const title = r.season.name;
   const sub = [ended ? '最終結果' : `途中経過（${stamp(Date.now()).day}）`, `${r.games}試合`, `${r.sessions.length}回の対局`].join(' ・ ');
-  await openImage(() => drawSeason({ title, sub, stats: r.stats }), `mahjong_season_${r.year}.png`, `${title} の結果の画像`);
+  await openImage(() => drawSeason({ title, sub, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}.png`, `${title} の結果の画像`);
 }
 // make() で描いた canvas を画像にして、送る・保存する画面を出す
 async function openImage(make, fname, alt) {

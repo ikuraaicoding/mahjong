@@ -80,7 +80,7 @@ function renderHeader() {
   $('t-people').className = 'share-btn ' + (down ? 'warn' : 'on');
   $('t-people-label').textContent = offline ? 'オフライン' : rejoining ? 'つなぎ直し中' : (netState.up === 0 ? '再接続中' : (roster.length ? `参加中 ${roster.length}人` : '参加中'));
   $('viewer-note').hidden = amEditor() || !synced || offline;
-  $('b-quit').textContent = offline ? 'この画面を閉じる' : '退出する';
+  $('b-quit').textContent = offline ? '閉じる' : '退出';
 }
 function renderBoard(animate) {
   const last = model.games[model.games.length - 1];
@@ -118,20 +118,20 @@ function openGameSheet(id) {
    入力（ホストに入力を許可されたとき）
 ===================================================================== */
 function resetInput() { input = { vals: ['', '', '', ''], active: 0, editingId: null, op: null }; sending = false; clearTimeout(sendTimer); }
+const entry = U.EntrySheet({
+  key: k => { if (U.entryKey(input, k, model.rule)) input.op = null; renderEntry(); },
+  select: i => { input.active = i; renderEntry(); }, record: recordGame, cancel: () => {}, close: () => renderEntry()
+});
 function renderEntry() {
   const can = amEditor() && !liveShown();   // 点棒モードのあいだは、局ごとの入力を使う
-  $('input-panel').hidden = !can;
-  if (!can) return;
+  $('open-entry').hidden = !can;
+  if (!can) { entry.close(); return; }
   const d = draftGame(input.vals, model.rule), n = model.games.length + 1;
-  $('input-title').textContent = `第${n}試合`;
-  U.entryRows($('entry-rows'), input, d, names4(), i => { input.active = i; renderEntry(); });
-  U.draftMsg($('draft-msg'), d, input.vals, false);
-  const btn = $('record-btn');
-  btn.disabled = !d.complete || sending;
-  btn.textContent = sending ? '送信中…' : `第${n}試合を記録する`;
+  $('open-entry').textContent = U.entryLabel(n, input, false);
+  entry.render({ title: `第${n}試合`, note: '終局時の持ち点', button: sending ? '送信中…' : `第${n}試合を記録する`, ready: d.complete && !sending, input, draft: d, names: names4() });
 }
-U.keypad($('keypad'), k => { if (U.entryKey(input, k, model.rule)) input.op = null; renderEntry(); });
-$('record-btn').addEventListener('click', () => {
+$('open-entry').addEventListener('click', () => { renderEntry(); entry.open(); });
+function recordGame() {
   if (!amEditor() || sending || !guest) return;
   const d = draftGame(input.vals, model.rule);
   if (!d.complete) return;
@@ -140,7 +140,7 @@ $('record-btn').addEventListener('click', () => {
   guest.send({ t: 'rec', op: input.op, s: d.scores }, true);
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => { sending = false; renderEntry(); toast('届いたか分かりません。もう一度押してね（二重には記録されません）'); }, 7000);
-});
+}
 
 /* =====================================================================
    点棒モード（ホストが始めると、この画面にも出る）
@@ -457,7 +457,7 @@ function onMsg(o) {
     if (f) cacheSnap(o.snap);
     onFin(f);
   } else if (o.t === 'ok') {
-    if (typeof o.op === 'string' && o.op === input.op) { resetInput(); renderEntry(); toast('記録しました'); }
+    if (typeof o.op === 'string' && o.op === input.op) { resetInput(); entry.close(); renderEntry(); toast('記録しました'); }
   } else if (o.t === 'no') {
     if (typeof o.op === 'string' && o.op === input.op) {
       const why = { noperm: '入力の許可がありません', sum: '合計が合いませんでした', full: '試合数の上限です', rate: '少し待ってから、もう一度押してね' }[o.why] || '記録できませんでした';

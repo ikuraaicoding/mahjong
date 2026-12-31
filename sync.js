@@ -200,7 +200,7 @@ function mergeIntoMainStorage(raw, session, prevId) {
   const cur = data ? (sanitizeSession(data.current) || newSession()) : newSession();
   const arch = data ? (Array.isArray(data.archives) ? data.archives : []).map(sanitizeSession).filter(Boolean) : [];
   const rule = data ? (sanitizeRule(data.rule) || cloneRuleSync(MJ_PRESETS[0])) : cloneRuleSync(MJ_PRESETS[0]);
-  const carry = data ? sanitizeCarry(data.carry) : [];
+  const carry = data ? sanitizeCarry(data.carry) : [], seasons = data ? sanitizeSeasons(data.seasons) : [];
   const known = new Set(arch.concat([cur]).map(sessionKey));
   if (known.has(sessionKey(session))) return { ok: true, added: false, json: raw };
   const k = prevId ? arch.findIndex(a => a.id === prevId && isContinuation(a, session)) : -1;
@@ -209,7 +209,7 @@ function mergeIntoMainStorage(raw, session, prevId) {
     old.games.forEach((g, i) => { if (g.log && !session.games[i].log) session.games[i].log = g.log; });
   }
   arch.unshift(session);
-  return { ok: true, added: true, updated: k >= 0, json: JSON.stringify({ v: 3, current: cur, archives: arch, rule, carry }) };
+  return { ok: true, added: true, updated: k >= 0, json: JSON.stringify({ v: 3, current: cur, archives: arch, rule, carry, seasons }) };
 }
 
 /* ---------- 席決め（オンライン同期）。決まりごとは logic.js の seat〜 ----------

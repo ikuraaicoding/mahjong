@@ -12,13 +12,13 @@ const $ = id => document.getElementById(id);
 
 const KEY_MAIN = 'mahjong_v3', KEY_INPUT = 'mahjong_v3_input', KEY_SEG = 'mj_play_seg', KEY_SEAT_HAKU = 'mj_seat_haku';
 const KEY_SHARE = 'mj_share', KEY_NAME = 'mj_online_name', KEY_OLD_HOST = 'mj_online_host';
-const KEY_RANGE = 'mj_stats_range', KEY_EXPORT = 'mj_last_export';
+const KEY_RANGE = 'mj_stats_range', KEY_SEASON = 'mj_season', KEY_EXPORT = 'mj_last_export', KEY_DETAIL_SEG = 'mj_detail_seg';
 const SHARE_RESUME_MS = 30 * 60 * 1000;   // 開き直したとき、これより最近まで共有していたら、同じQRのまま自動で再開する
 const DAY = 24 * 3600 * 1000;
 
-let state = { current: newSession(), archives: [], rule: cloneRule(MJ_PRESETS[0]), carry: [] };
+let state = { current: newSession(), archives: [], rule: cloneRule(MJ_PRESETS[0]), carry: [], seasons: [] };
 let input = { vals: ['', '', '', ''], active: 0, editingId: null };
-let ui = { screen: 'play', detailId: null, range: 'all', season: null };   // season: 見ているシーズンの年（null = 今年）
+let ui = { screen: 'play', detailId: null, range: 'all', season: null };   // season: 見ているシーズンの id（1年ごとの全員の結果は 'y2026' の形）
 let saveWarned = false;
 let lastRaw = null;   // 最後に読み書きした保存データ（ほかのタブが履歴を足したら、戻ってきたときに読み直す）
 
@@ -68,7 +68,7 @@ function runUndo() {
 function save() {
   let ok = true;
   try {
-    localStorage.setItem(KEY_MAIN, JSON.stringify({ v: 3, current: state.current, archives: state.archives, rule: state.rule, carry: state.carry }));
+    localStorage.setItem(KEY_MAIN, JSON.stringify({ v: 3, current: state.current, archives: state.archives, rule: state.rule, carry: state.carry, seasons: state.seasons }));
     localStorage.setItem(KEY_INPUT, JSON.stringify(input));
     lastRaw = localStorage.getItem(KEY_MAIN);
   } catch (e) {
@@ -106,6 +106,7 @@ function load() {
       state.archives = (Array.isArray(raw.archives) ? raw.archives : []).map(sanitizeSession).filter(Boolean);
       state.rule = sanitizeRule(raw.rule) || cloneRule(MJ_PRESETS[0]);
       state.carry = sanitizeCarry(raw.carry);
+      state.seasons = sanitizeSeasons(raw.seasons);
     } else if (localStorage.getItem('mahjong_pNames') !== null || localStorage.getItem('mahjong_archives') !== null || localStorage.getItem('mahjong_app2_scores') !== null) {
       const m = migrateLegacy();
       state.current = m.current; state.archives = m.archives; state.rule = m.rule;
@@ -187,6 +188,7 @@ function refreshKnownNames() {
   const set = new Set();
   state.archives.concat([state.current]).forEach(s => s.names.forEach(n => { if (n.trim() !== '') set.add(n.trim()); }));
   state.carry.forEach(c => set.add(c.name));
+  state.seasons.forEach(x => x.members.forEach(n => set.add(n)));
   const dl = clear($('known-names'));
   set.forEach(n => dl.appendChild(h('option', { value: n })));
 }
@@ -228,20 +230,25 @@ function renderBoard(animate) {
   $('board-hint').hidden = !(d.empty && state.current.names.every(n => n.trim() === ''));
 }
 
-/* ---- 入力 ---- */
+/* ---- 入力（下から出るシート） ---- */
+const entry = U.EntrySheet({ key: pressKey, select: selectRow, record: recordGame, cancel: cancelEdit, close: entryClosed });
 function renderEntry() {
   const d = draftGame(input.vals, activeRule());
   const editing = !!input.editingId;
   const n = editing ? state.current.games.findIndex(g => g.id === input.editingId) + 1 : state.current.games.length + 1;
-  $('input-title').textContent = editing ? `第${n}試合を修正中` : `第${n}試合`;
-  $('cancel-edit').hidden = !editing;
-  U.entryRows($('entry-rows'), input, d, names4(), selectRow);
-  U.draftMsg($('draft-msg'), d, input.vals, editing);
-  const btn = $('record-btn');
-  btn.disabled = !d.complete;
-  btn.textContent = editing ? 'この内容で更新する' : `第${n}試合を記録する`;
+  $('open-entry').textContent = U.entryLabel(n, input, editing);
+  entry.render({
+    title: editing ? `第${n}試合を修正` : `第${n}試合`, note: '終局時の持ち点', button: editing ? 'この内容で更新する' : `第${n}試合を記録する`,
+    ready: d.complete, editing, input, draft: d, names: names4()
+  });
 }
-U.keypad($('keypad'), pressKey);
+function openEntry() { renderEntry(); entry.open(); }
+function entryClosed() {
+  // 修正をひらいただけで何も変えていなければ、修正はやめたことにする（打ちかけの点数は残しておく）
+  const g = input.editingId ? state.current.games.find(x => x.id === input.editingId) : null;
+  if (g && g.scores && input.vals.every((v, i) => v === String(g.scores[i]))) { resetInput(); saveInput(); }
+  renderEntry();
+}
 function selectRow(i) { input.active = i; saveInput(); renderEntry(); }
 function pressKey(k) { U.entryKey(input, k, activeRule()); saveInput(); renderEntry(); }
 function resetInput() { input = { vals: ['', '', '', ''], active: 0, editingId: null }; }
@@ -254,7 +261,7 @@ function recordGame() {
   const typed = { vals: input.vals.slice(), active: input.active };
   if (input.editingId) {
     const id = input.editingId, g = state.current.games.find(x => x.id === id);
-    if (!g) { resetInput(); saveInput(); renderEntry(); return; }
+    if (!g) { resetInput(); saveInput(); entry.close(); renderEntry(); return; }
     const before = { scores: g.scores, pts: g.pts, ranks: g.ranks, rule: g.rule };
     g.scores = d.scores.slice(); g.pts = pts; g.ranks = ranks; g.rule = cloneRule(rule);
     offerUndo('試合を更新しました', () => {
@@ -270,12 +277,16 @@ function recordGame() {
       state.current.games.splice(k, 1);
       input = { vals: typed.vals, active: typed.active, editingId: null };   // 打った点数を戻すので、直してすぐ記録し直せる
       save(); renderPlay(true); toast('記録を取り消しました');
+      if (ui.screen === 'play' && !U.sheetKind()) openEntry();
     });
   }
+  const added = !input.editingId;
   resetInput(); save(); refreshKnownNames(); U.buzz();
+  entry.close();   // シートを閉じて、順位が入れ替わるのを見せる
+  if (added) window.scrollTo(0, 0);
   renderSub(); renderBoard(true); renderEntry(); renderPanes();
 }
-function cancelEdit() { resetInput(); saveInput(); renderEntry(); }
+function cancelEdit() { resetInput(); saveInput(); entry.close(); renderEntry(); }
 
 // Ctrl+Z / ⌘Z: 直前の記録・削除を取り消す（文字の入力中は、ふつうの「元に戻す」）
 document.addEventListener('keydown', e => {
@@ -284,18 +295,20 @@ document.addEventListener('keydown', e => {
   if (undoFn && Date.now() <= undoUntil) { e.preventDefault(); U.hideToast(); runUndo(); }
 });
 
-// パソコンのキーボードでも入力できる（数字・Backspace・Delete・-・↑↓・Enter）
+// パソコンのキーボードでも入力できる（数字・Backspace・Delete・-・↑↓・Enter）。打ち始めると、入力のシートが開く
 document.addEventListener('keydown', e => {
-  if (ui.screen !== 'play' || U.sheetKind() || (e.target.closest && e.target.closest('input, textarea, select'))) return;
+  const kind = U.sheetKind();
+  if (ui.screen !== 'play' || (kind && !entry.isOpen) || (e.target.closest && e.target.closest('input, textarea, select'))) return;
   if (e.key === 'Enter') {
     if (e.target.closest && e.target.closest('button')) return;
     e.preventDefault();
-    if (!$('record-btn').disabled) recordGame(); else pressKey('NEXT');
+    if (!entry.isOpen) openEntry(); else if (entry.ready) recordGame(); else pressKey('NEXT');
     return;
   }
+  if (!entry.isOpen && !/^[0-9]$/.test(e.key)) return;
   if (e.key === 'ArrowUp') { e.preventDefault(); selectRow((input.active + 3) % 4); return; }
   const k = U.keyFromEvent(e);
-  if (k) { e.preventDefault(); pressKey(k); }
+  if (k) { e.preventDefault(); if (!entry.isOpen) openEntry(); pressKey(k); }
 });
 
 /* ---- 推移・精算・試合 ---- */
@@ -324,14 +337,22 @@ function settlePane(s, fallback) {
         h('button.pill', { type: 'button', onclick: () => copySettlement(s, fallback) }, 'コピー'))),
     U.settle(entries));
 }
+// グラフの高さ: 画面の残りにちょうど収まるようにする（スクロールしないで見られるように）
+function chartHeight() {
+  const seg = $('seg'), w = seg.offsetWidth;
+  if (ui.screen !== 'play' || !w) return 170;
+  const top = seg.getBoundingClientRect().bottom + window.scrollY + 10;
+  const rest = window.innerHeight - parseFloat(getComputedStyle(document.querySelector('.app')).paddingBottom) - $('tb-entry').offsetHeight - 24 - top;
+  return Math.round(Math.max(132, Math.min(240, rest * 360 / w)));
+}
 function renderPanes() {
   const s = state.current, names = names4();
-  clear($('pane-chart')).appendChild(U.chart(cumulativeSeries(s), names));
+  clear($('pane-chart')).appendChild(U.chart(cumulativeSeries(s), names, { height: chartHeight() }));
   clear($('pane-settle')).appendChild(settlePane(s, '対局中'));
   $('log-count').textContent = s.games.length ? String(s.games.length) : '';
   const pl = clear($('pane-log'));
   pl.appendChild(U.gameLog(s.games, names, openGameSheet));
-  if (s.games.length) pl.appendChild(h('p.hint', null, '試合をタップすると、修正や削除ができます。'));
+  if (s.games.length) pl.appendChild(h('p.hint', null, '行をタップすると、修正や削除ができます。'));
 }
 
 function openGameSheet(id) {
@@ -353,8 +374,7 @@ function startEdit(id) {
   U.closeSheet();
   if (!g.scores) { toast('この試合は持ち点が残っていないので、削除して入れ直してね'); return; }
   input = { vals: g.scores.map(String), active: 0, editingId: id };
-  saveInput(); renderEntry();
-  $('input-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  saveInput(); openEntry();
 }
 async function deleteGame(id) {
   const idx = state.current.games.findIndex(g => g.id === id); if (idx < 0) return;
@@ -379,7 +399,8 @@ async function finishSession() {
     input: { value: s.title || todayTitle(), label: '対局の名前', max: 40 },
     below: h('div', null, h('div.sheet-sec', null, '最終結果'), U.standings(names4(), totalsOf(s)),
       h('p.hint', null, sharing() ? '共有中なので、参加している人の画面にも最終結果が出ます。' : '保存すると「履歴」に入り、成績にも反映されます。')),
-    ok: '保存して終了'
+    ok: '保存して終了',
+    extra: { label: '保存しないで、この対局を破棄する', fn: discardSession }
   });
   if (title === null || state.current !== s) return;
   const t = title.trim() || todayTitle();
@@ -439,8 +460,9 @@ function openMembers() {
 }
 function setName(i, v) {
   state.current.names[i] = v; save();
-  renderBoard(false); renderEntry(); renderPanes(); refreshKnownNames();
+  renderBoard(false); renderEntry(); renderPanes(); refreshKnownNames(); renderMemberNow();
 }
+function renderMemberNow() { $('now-members').textContent = names4().join('・'); }
 
 /* =========================================
    席決め: 伏せた牌を1人ずつめくる（決まりごとは logic.js の seat〜）
@@ -543,8 +565,7 @@ function renderHistory() {
     if (m !== month) { month = m; list.appendChild(h('div.h-month', null, m)); }
     const totals = sessionTotals(s);
     list.appendChild(h('button.hist-item', { type: 'button', onclick: () => openDetail(s.id) },
-      h('div.h-top', null, h('span.h-title', null, s.title || '無題の対局'), h('span.h-date', null, sessionDate(s))),
-      h('div.h-meta', null, `${s.games.length} 試合`),
+      h('div.h-top', null, h('span.h-title', null, s.title || '無題の対局'), h('span.h-date', null, `${s.endedAt ? fmtDate(s.endedAt).slice(5) : (s.dateText || '')}　${s.games.length}試合`)),
       h('div.h-totals', null, [0, 1, 2, 3].map(i => h('div.h-tot', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
         h('i', null, displayName(s.names[i], i)), h('b', { class: cls(totals[i]) }, fmtPt1(totals[i])))))));
   });
@@ -572,7 +593,7 @@ function renderBackupNote() {
   if (last && (newest <= last || Date.now() - last < 30 * DAY)) return;
   const msg = last ? `最後のバックアップから ${Math.floor((Date.now() - last) / DAY)} 日たっています。` : 'まだバックアップをしていません。';
   box.appendChild(h('div.note.backup-note', null,
-    h('span', null, msg, '機種変更や、ブラウザのデータが消えたときのために、書き出しておくと安心です。'),
+    h('span', null, msg, '書き出しておくと、機種変更やデータが消えたときも安心です。'),
     h('button.pill.on', { type: 'button', onclick: exportData }, '書き出す')));
 }
 
@@ -581,38 +602,38 @@ function renderDetail() {
   if (!s) { showScreen('history'); return; }
   const names = [0, 1, 2, 3].map(i => displayName(s.names[i], i)), totals = sessionTotals(s);
   const sum = sessionSummary(s);
-  const table = h('div.tbl-wrap', null, h('table.tbl', null,
-    h('thead', null, h('tr', null, h('th', null, '#'), names.map((n, i) => h('th', { style: { '--pc': PC[i] } }, h('span.dot'), n)))),
-    h('tbody', null, s.games.map((g, idx) => h('tr', null, h('td.g', null, g.log ? h('button.tb-gno', { type: 'button', onclick: () => openMovement(s, idx), 'aria-label': `第${idx + 1}試合の点数の動き` }, String(idx + 1)) : String(idx + 1)),
-      [0, 1, 2, 3].map(i => h('td', null, h('b', { class: cls(g.pts[i]) }, fmtPt1(g.pts[i])), h('small', null, g.ranks[i] + '位'), g.scores ? h('small', null, fmtScore(g.scores[i])) : null))))),
-    h('tfoot', null, h('tr', null, h('td.g', null, '計'), totals.map(t => h('td', { class: cls(t) }, fmtPt1(t)))))));
+  const logged = s.games.filter(g => g.log).length;
+  // 精算・推移・試合ごとの表は、対局画面と同じようにタブで切り替える
+  const panes = [
+    ['settle', '精算', h('div', null, h('div.pane-head', null, h('span', null, 'ポイントの受け渡し'), h('button.pill', { type: 'button', onclick: () => copySettlement(s, '無題の対局') }, 'コピー')), U.settle(settlementEntries(s)))],
+    ['chart', '推移', U.chart(cumulativeSeries(s), names)],
+    ['log', '試合', h('div', null, U.gameLog(s.games, names, gid => openMovement(s, s.games.findIndex(g => g.id === gid)), g => !!g.log), logged ? h('p.hint', null, '行をタップすると、局ごとの記録が見られます。') : null)],
+    logged ? ['move', '点の動き', movementList(s, names)] : null
+  ].filter(Boolean);
+  const nav = h('div.seg', { role: 'tablist', 'aria-label': '表示の切り替え' }, panes.map(p => h('button', { type: 'button', role: 'tab', 'data-seg': p[0], 'aria-controls': 'dp-' + p[0] }, p[1])));
   add(clear($('detail')), [
     h('h1.page-title.detail-title', null, s.title || '無題の対局'),
-    h('p.detail-meta', null, `${sessionDate(s)} ・ ${s.games.length} 試合`),
-    card('最終結果', h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像で送る'), h('div.sum-grid', null, sum.map((p, i) => h('div.sum-card', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
+    h('div.detail-meta', null, h('span', null, `${sessionDate(s)} ・ ${s.games.length}試合`), h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像で送る')),
+    h('div.sum-grid', null, sum.map((p, i) => h('div.sum-card', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
       h('div.n', null, p.name), h('div.t', { class: cls(p.total) }, fmtPt1(p.total)),
-      h('div.s', null, `平均 ${p.games ? p.avgRank.toFixed(2) : '-'}位 ・ ${p.rankCounts.join('-')}`))))),
-    card('ポイントの精算', h('button.pill', { type: 'button', onclick: () => copySettlement(s, '無題の対局') }, 'コピー'), U.settle(settlementEntries(s))),
-    card('ポイント推移', null, U.chart(cumulativeSeries(s), names)),
-    movementCard(s, names),
-    card('試合ごとの結果', null, table),
-    h('div.stack', null,
-      h('button.btn.primary', { type: 'button', onclick: () => resumeSession(s.id) }, 'この対局を再開する'),
-      h('div.btn-row', null,
-        h('button.btn.sm', { type: 'button', onclick: () => renameSession(s.id) }, '名前を変える'),
-        h('button.btn.sm.danger', { type: 'button', onclick: () => deleteSession(s.id) }, '削除')))
+      h('div.s', null, `平均${p.games ? p.avgRank.toFixed(2) : '-'}位 ・ ${p.rankCounts.join('-')}`)))),
+    h('div.card.tight', null, nav, panes.map(p => h('div', { id: 'dp-' + p[0], role: 'tabpanel', hidden: true }, p[2]))),
+    h('div.acts.n3', null,
+      h('button.act.on', { type: 'button', onclick: () => resumeSession(s.id) }, '再開する'),
+      h('button.act', { type: 'button', onclick: () => renameSession(s.id) }, '名前を変える'),
+      h('button.act.danger', { type: 'button', onclick: () => deleteSession(s.id) }, '削除'))
   ]);
+  U.Tabs(nav, KEY_DETAIL_SEG);
 }
 // 点棒モードで記録した試合: 半荘ごとの点数の動き
-function movementCard(s, names) {
-  const logged = s.games.map((g, i) => ({ g, i })).filter(x => x.g.log);
-  if (!logged.length) return null;
-  return card('半荘ごとの点数の動き', h('span.head-note', null, `点棒モード ${logged.length}試合`), h('div.tb-hist', null, logged.map(({ g, i }) => {
+function movementList(s, names) {
+  return h('div.tb-hist', null, s.games.map((g, i) => {
+    if (!g.log) return null;
     const top = [0, 1, 2, 3].filter(k => g.ranks[k] === 1).map(k => names[k]).join('・');
     return h('button.tb-hcard', { type: 'button', onclick: () => openMovement(s, i), 'aria-label': `第${i + 1}試合の点数の動きを見る` },
       h('div.tb-hc-head', null, h('b', null, `第${i + 1}試合`), h('span', null, `${g.log.hands.length}局 ・ トップ ${top}`), h('span.tb-hc-go', { 'aria-hidden': 'true' }, '›')),
       MJTenbou.miniChart(g.log, names));
-  })));
+  }));
 }
 async function renameSession(id) {
   const s = state.archives.find(a => a.id === id); if (!s) return;
@@ -655,17 +676,28 @@ async function resumeSession(id) {
 const DIST = ['#f3dc9f', '#b89a4e', '#5b6270', '#b04f48'];
 const pct = v => Math.round(v * 100) + '%';
 const RANGE_NAME = { all: '全期間', season: 'シーズン', month: '今月' };
-const thisSeason = () => seasonOf(Date.now());
-const shownSeason = () => (ui.season === null ? thisSeason() : ui.season);
-function rangeTitle(kind) {
-  const d = new Date();
-  return kind === 'season' ? seasonName(shownSeason()) : (kind === 'month' ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '全期間');
-}
 const statsSessions = () => state.archives.concat($('stats-cur').checked ? [state.current] : []);
-// いま見ている期間の対局と繰越
-function statsSource() {
-  const range = ui.range === 'season' ? seasonBounds(shownSeason()) : (ui.range === 'month' ? monthBounds() : null);
-  return { sessions: sessionsInRange(statsSessions(), range), carry: (!range && $('stats-carry').checked) ? state.carry : [] };
+// えらべるシーズン: 自分で作ったものと、1年ごとの全員の結果
+function seasonChoices() {
+  const found = seasonYears(statsSessions()), years = Array.from(new Set(found.years.concat([seasonOf(Date.now())]))).sort((a, b) => b - a);
+  return { own: state.seasons, years: years.map(yearSeason), undated: found.undated };
+}
+function shownSeason() {
+  const c = seasonChoices();
+  return c.own.concat(c.years).find(x => x.id === ui.season) || c.own[0] || yearSeason(seasonOf(Date.now()));
+}
+function rangeTitle() {
+  const d = new Date();
+  return ui.range === 'season' ? shownSeason().name : (ui.range === 'month' ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '全期間');
+}
+// いま見ている期間の対局と、名前ごとの成績（rank つき。同じポイントなら同じ順位）
+function statsNow() {
+  if (ui.range === 'season') return seasonResult(statsSessions(), shownSeason());
+  const range = ui.range === 'month' ? monthBounds() : null;
+  const sessions = sessionsInRange(statsSessions(), range);
+  const stats = calcStats(sessions, (!range && $('stats-carry').checked) ? state.carry : []), totals = stats.map(x => x.total);
+  stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
+  return { season: null, sessions, stats, games: sessions.reduce((a, s) => a + s.games.length, 0) };
 }
 function distBar(counts, games) {
   return [
@@ -679,86 +711,162 @@ function renderStats() {
     b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
   });
   $('stats-carry-row').hidden = ui.range !== 'all';
-  renderSeason();
-  const src = statsSource();
-  const stats = calcStats(src.sessions, src.carry);
-  const games = src.sessions.reduce((a, s) => a + s.games.length, 0);
-  $('stats-sub').textContent = `${rangeTitle(ui.range)}${games ? ` ・ ${games}試合` : ''}`;
+  const now = statsNow(), sn = now.season;
+  $('stats-sub').textContent = `${sn ? '' : rangeTitle() + (now.games ? ' ・ ' : '')}${now.games ? now.games + '試合' : ''}`;
+  renderSeason(now);
   const list = clear($('stats-list'));
-  if (!stats.length) {
-    list.appendChild(h('div.card', null, h('div.empty', null, ui.range === 'all' ? '試合を記録すると、ここに名前ごとの累計が出ます' : `${ui.range === 'season' ? rangeTitle('season') : '今月'}の試合はまだありません`)));
+  if (!now.stats.length) {
+    list.appendChild(h('div.card', null, h('div.empty', null, sn && sn.members ? [`${sn.members.join('・')} の`, h('br'), '4人がそろった試合は、まだありません'] :
+      ui.range === 'all' ? '試合を記録すると、ここに名前ごとの累計が出ます' : `${sn ? sn.name : '今月'}の試合はまだありません`)));
     return;
   }
-  const allTotals = stats.map(s => s.total);
-  stats.forEach((s, idx) => {
-    const has = s.games > 0, no = rankOf(allTotals, idx);   // 同じポイントなら同じ順位
-    const carryLine = (s.carryPt !== 0 || s.carryGames > 0) ? `繰越 ${fmtPt1(s.carryPt)}${s.carryGames ? `（${s.carryGames}試合）` : ''} を含む` : '';
-    const detail = has ? `最高 ${fmtPt1(s.best)} ／ 最低 ${fmtPt1(s.worst)} ／ ${s.sessionCount} 回の対局` : 'このアプリで記録した試合はまだありません';
-    list.appendChild(h('button.st-card', { type: 'button', class: no === 1 ? 'first' : null, disabled: !has, onclick: () => openPlayer(s.key), 'aria-label': `${no}位 ${s.name} ${fmtPt1(s.total)}ポイント。くわしく見る` },
-      h('div.st-head', null, h('div.st-no', null, String(no)), h('div.st-name', null, s.name), h('div.st-total', { class: cls(s.total) }, fmtPt1(s.total)), has ? h('span.st-go', { 'aria-hidden': 'true' }, '›') : null),
-      h('div.st-meta', null,
-        h('div', null, String(s.games), h('small', null, '試合')),
-        h('div', null, has ? s.avgRank.toFixed(2) : '-', h('small', null, '平均順位')),
-        h('div', null, has ? pct(s.topRate) : '-', h('small', null, 'トップ率')),
-        h('div', null, has ? pct(s.lastRate) : '-', h('small', null, 'ラス率'))),
-      has ? distBar(s.rankCounts, s.games) : null,
-      h('div.st-foot', null, detail, carryLine ? [h('br'), carryLine] : null)));
-  });
+  list.appendChild(statsTable(now.stats, sn ? (seasonEnded(sn) ? '優勝' : '首位') : ''));
+  list.appendChild(h('p.hint', null, '名前をタップすると、くわしい成績が見られます。'));
+}
+// 名前ごとの成績の表。1人1行で、数字を縦に見くらべられるように。topTag: 1位の名前の下に付ける文字
+function statsTable(stats, topTag) {
+  return h('div.card.rt', null,
+    h('div.rt-row.rt-head', { 'aria-hidden': 'true' }, h('span'), h('span', null, '名前'), h('span.c-g', null, '試合'), h('span', null, '平均'), h('span.c-t', null, 'トップ'), h('span', null, '合計pt')),
+    stats.map(s => {
+      const has = s.games > 0, carry = s.carryPt !== 0 || s.carryGames > 0;
+      const tag = s.rank === 1 && topTag ? h('small.rt-tag', null, topTag) : (carry ? h('small', null, `繰越 ${fmtPt1(s.carryPt)}`) : null);
+      return h('button.rt-row', { type: 'button', class: s.rank === 1 ? 'first' : null, disabled: !has, onclick: () => openPlayer(s.key),
+        'aria-label': `${s.rank}位 ${s.name} ${fmtPt1(s.total)}ポイント${has ? `、${s.games}試合、平均${s.avgRank.toFixed(2)}位、トップ率${pct(s.topRate)}。くわしく見る` : ''}` },
+        h('span.rt-no', null, String(s.rank)), h('span.rt-name', null, h('b', null, s.name), tag),
+        h('span.c-g', null, has ? String(s.games) : '–'), h('span', null, has ? s.avgRank.toFixed(2) : '–'), h('span.c-t', null, has ? pct(s.topRate) : '–'),
+        h('b.rt-pt', { class: cls(s.total) }, fmtPt1(s.total)));
+    }));
 }
 function setRange(kind) {
   if (!RANGE_NAME[kind]) return;
   ui.range = kind; writeKey(KEY_RANGE, kind);
-  if (kind === 'season') ui.season = null;   // 開いたときは今年のシーズンから
   renderStats();
 }
 
-/* ---- シーズン（1年ごとの結果） ---- */
-// 見ているシーズンの結果（上）と、これまでのシーズンの一覧（下）
-function renderSeason() {
-  const box = clear($('season-box')), past = clear($('season-list'));
-  if (ui.range !== 'season') return;
-  const all = statsSessions(), found = seasonList(all), now = thisSeason();
-  const years = Array.from(new Set(found.years.concat([now]))).sort((a, b) => b - a);
-  if (years.indexOf(shownSeason()) < 0) ui.season = null;
-  const year = shownSeason(), at = years.indexOf(year), r = seasonResult(all, year), ended = seasonEnded(year);
-  const step = (label, mark, k) => h('button.sn-step', { type: 'button', 'aria-label': label, disabled: years[k] === undefined, onclick: () => setSeason(years[k]) }, mark);
-  add(box, h('div.card.sn-card', null,
-    h('div.sn-nav', null,
-      step('前のシーズン', '‹', at + 1),
-      h('div.sn-title', { 'aria-live': 'polite' }, h('h2', null, seasonName(year)), h('span', null, `${year}/1/1〜12/31 ・ ${ended ? '終了' : '開催中'}`)),
-      step('次のシーズン', '›', at - 1)),
-    r.games ? [
-      h('div.sn-top', null,
-        h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
-        h('div.sn-label', null, ended ? '優勝' : '現在の首位'),
-        h('div.sn-name', null, r.top.map(x => x.name).join('・')),
-        h('div.sn-pt', { class: cls(r.top[0].total) }, fmtPt1(r.top[0].total), h('small', null, 'pt'))),
-      h('div.btn-row', null,
-        h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像で送る'),
-        h('button.btn.sm', { type: 'button', onclick: () => copySeason(r, ended) }, '結果をコピー'))
-    ] : null));
-  const rows = found.years.map(y => seasonResult(all, y));
-  if (rows.length > 1 || (rows.length && rows[0].year !== year)) {
-    past.appendChild(card('シーズンごとの結果', null, h('div.sn-rows', null, rows.map(x => h('button.sn-row', { type: 'button', class: x.year === year ? 'on' : null, 'aria-current': x.year === year ? 'true' : null, onclick: () => { setSeason(x.year); window.scrollTo(0, 0); } },
-      h('div.sn-y', null, h('b', null, String(x.year)), h('small', null, `${x.games}試合`)),
-      h('div.sn-w', null, h('small', null, seasonEnded(x.year) ? '優勝' : '現在の首位'), h('span', null, x.top.map(t => t.name).join('・'))),
-      h('b.sn-p', { class: cls(x.top[0].total) }, fmtPt1(x.top[0].total)))))));
+/* ---- シーズン（4人と名前を決めて、その4人だけの順位を出す） ---- */
+function renderSeason(r) {
+  const box = clear($('season-box')), foot = clear($('season-foot')), sn = r.season;
+  if (!sn) return;
+  const all = statsSessions(), c = seasonChoices(), ended = seasonEnded(sn);
+  const opt = x => h('option', { value: x.id, selected: x.id === sn.id }, x.name);
+  add(box, [
+    h('div.sn-bar', null,
+      h('select.sel', { 'aria-label': 'シーズンをえらぶ', onchange: e => setSeason(e.target.value) },
+        c.own.length ? h('optgroup', { label: '作ったシーズン' }, c.own.map(opt)) : null,
+        h('optgroup', { label: '1年ごと（全員）' }, c.years.map(opt))),
+      h('button.pill.on', { type: 'button', onclick: () => openSeasonEdit(null) }, c.own.length ? '＋ 作る' : '＋ シーズンを作る')),
+    h('div.sn-meta', null,
+      h('span', null, seasonPeriod(sn), sn.to ? ` ・ ${ended ? '終了' : '開催中'}` : ''),
+      sn.members ? h('button.pill', { type: 'button', onclick: () => openSeasonEdit(sn.id) }, '編集') : null),
+    c.own.length ? null : h('p.note.sn-note', null, '名前と4人を決めて', h('b', null, 'シーズンを作る'), 'と、その4人だけの順位を出せます。')
+  ]);
+  if (r.games) add(foot, h('div.btn-row', null,
+    h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像で送る'),
+    h('button.btn.sm', { type: 'button', onclick: () => copySeason(r, ended) }, '結果をコピー')));
+  const rows = c.own.concat(c.years).map(x => seasonResult(all, x)).filter(x => x.season.members || x.games);
+  if (rows.length > 1) {
+    add(foot, h('div.sheet-sec', null, 'シーズンの一覧'));
+    add(foot, h('div.sn-rows', null, rows.map(x => h('button.sn-row', { type: 'button', class: x.season.id === sn.id ? 'on' : null, 'aria-current': x.season.id === sn.id ? 'true' : null, onclick: () => { setSeason(x.season.id); window.scrollTo(0, 0); } },
+      h('span.sn-w', null, h('b', null, x.season.name), h('small', null, `${seasonPeriod(x.season)} ・ ${x.games}試合`)),
+      x.games ? h('span.sn-p', null, h('small', null, `${seasonEnded(x.season) ? '優勝' : '首位'} ${x.top.map(t => t.name).join('・')}`), h('b', { class: cls(x.top[0].total) }, fmtPt1(x.top[0].total))) : h('span.sn-p', null, h('small', null, 'まだ試合なし'))))));
   }
-  add(past, h('p.hint', null, 'シーズンは1月1日〜12月31日です。年をまたいだ対局は、試合ごとの日時で分けます。繰越ポイントは入りません。',
-    found.undated ? `日時の分からない試合が${found.undated}試合あり、どのシーズンにも入っていません（全期間には入ります）。` : null));
+  add(foot, h('p.hint', null, sn.members ? 'この4人がそろった試合だけを数えます（席順は関係ありません）。ほかの人が入った試合と、繰越ポイントは入りません。' : 'その年のすべての試合を、全員ぶんまとめた結果です。繰越ポイントは入りません。',
+    !sn.members && c.undated ? `日時の分からない試合が${c.undated}試合あり、どの年にも入っていません。` : null));
 }
-function setSeason(year) {
-  ui.season = year === thisSeason() ? null : year;
-  renderStats();
-}
+function setSeason(id) { ui.season = id; writeKey(KEY_SEASON, id); renderStats(); }
 async function copySeason(r, ended) {
   toast(await U.copyText(buildSeasonText(r, ended)) ? 'シーズンの結果をコピーしました' : 'コピーできませんでした');
+}
+// これまでに使った名前（試合の多い順）
+function usedNames() {
+  const map = new Map();
+  const put = (n, c) => { const t = n.trim(), k = nameKey(t); if (!k) return; const x = map.get(k) || { name: t, c: 0 }; x.c += c; map.set(k, x); };
+  [state.current].concat(state.archives).forEach(s => s.names.forEach(n => put(n, s.games.length)));
+  state.carry.forEach(c => put(c.name, 0));
+  return Array.from(map.values()).sort((a, b) => b.c - a.c).map(x => x.name);
+}
+// シーズンを作る（id なし）・編集する
+function openSeasonEdit(id) {
+  const old = id ? state.seasons.find(x => x.id === id) : null;
+  if (id && !old) return;
+  const year = seasonOf(Date.now()), cur = state.current.names.map(n => n.trim());
+  const has = (list, n) => list.some(x => nameKey(x) === nameKey(n));
+  let pick = old ? old.members.slice() : (cur.every(Boolean) && new Set(cur.map(nameKey)).size === 4 ? cur : []);
+  const names = usedNames();
+  let extra = 0;   // 足した名前は、足した順に先頭へ並べる
+  pick.forEach(n => { if (!has(names, n)) names.unshift(n); });
+  const name = h('input.txt', { type: 'text', maxlength: SEASON_NAME_MAX, placeholder: `${year}シーズン`, autocomplete: 'off', enterkeyhint: 'done' });
+  name.value = old ? old.name : '';
+  const from = h('input.txt', { type: 'date' }), to = h('input.txt', { type: 'date' });
+  from.value = old ? old.from : `${year}-01-01`; to.value = old ? old.to : `${year}-12-31`;
+  const chips = h('div.chips', { role: 'group', 'aria-label': 'メンバーをえらぶ' }), count = h('span.head-note'), info = h('p.sn-info', { 'aria-live': 'polite' });
+  const plus = h('input.txt', { type: 'text', maxlength: 12, placeholder: 'ほかの名前を入れる', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'ほかの名前を入れる' });
+  const ok = h('button.btn.primary', { type: 'button', onclick: done });
+  const make = () => sanitizeSeason({ id: old ? old.id : newId(), name: name.value.trim() || (old ? old.name : `${year}シーズン`), members: pick, from: from.value, to: to.value });
+  const badRange = () => !!(from.value && to.value && from.value > to.value);
+  function toggle(n) {
+    if (has(pick, n)) pick = pick.filter(x => nameKey(x) !== nameKey(n));
+    else if (pick.length >= 4) { toast('4人までです。だれかを外してからえらんでください'); return; }
+    else pick.push(n);
+    draw();
+  }
+  function addName() {
+    const n = plus.value.trim(); if (!n) return;
+    if (!has(names, n)) names.splice(extra++, 0, n);
+    plus.value = '';
+    if (has(pick, n)) draw(); else toggle(names.find(x => nameKey(x) === nameKey(n)));
+  }
+  function draw() {
+    const focus = document.activeElement && chips.contains(document.activeElement) ? Array.from(chips.children).indexOf(document.activeElement) : -1;
+    add(clear(chips), names.map(n => h('button.chip', { type: 'button', class: has(pick, n) ? 'on' : null, 'aria-pressed': has(pick, n) ? 'true' : 'false', onclick: () => toggle(n) }, n)));
+    if (focus >= 0 && chips.children[focus]) chips.children[focus].focus({ preventScroll: true });
+    count.textContent = `${pick.length} / 4人`;
+    const sn = pick.length === 4 && !badRange() ? make() : null;
+    info.textContent = badRange() ? '終わりの日が、始まりの日より前になっています' : !sn ? '' : (n => (n ? `いまの記録では ${n}試合が入ります` : 'まだ入る試合はありません。これから記録する試合が入ります'))(seasonResult(state.archives.concat([state.current]), sn).games);
+    info.classList.toggle('warn', badRange());
+    ok.disabled = !sn;
+    ok.textContent = pick.length < 4 ? `あと${4 - pick.length}人えらんでください` : (old ? 'この内容にする' : 'このシーズンを作る');
+  }
+  function done() {
+    const sn = pick.length === 4 && !badRange() ? make() : null; if (!sn) return;
+    const k = state.seasons.findIndex(x => x.id === sn.id);
+    if (k >= 0) state.seasons[k] = sn; else state.seasons.unshift(sn);
+    ui.range = 'season'; writeKey(KEY_RANGE, 'season');
+    ui.season = sn.id; writeKey(KEY_SEASON, sn.id);
+    save(); refreshKnownNames(); U.closeSheet(); renderStats(); window.scrollTo(0, 0);
+    toast(old ? 'シーズンを変えました' : `「${sn.name}」を作りました`);
+  }
+  from.addEventListener('input', draw); to.addEventListener('input', draw);
+  plus.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addName(); } });
+  U.openSheet('season', [
+    h('h3', null, old ? 'シーズンを編集' : 'シーズンを作る'),
+    h('label.field', null, h('span', null, 'シーズンの名前'), name),
+    h('div.sn-lab', null, h('span', null, 'メンバー（4人そろった試合だけ数えます）'), count),
+    chips,
+    h('div.sn-add', null, plus, h('button.pill', { type: 'button', onclick: addName }, '追加')),
+    h('div.grid2.sn-days', null, h('label.field', null, h('span', null, '始まりの日'), from), h('label.field', null, h('span', null, '終わりの日'), to)),
+    info,
+    h('div.sheet-actions', null, ok,
+      old ? h('button.link.danger', { type: 'button', onclick: () => deleteSeason(old.id) }, 'このシーズンを消す') : null,
+      h('button.link', { type: 'button', onclick: U.closeSheet }, 'やめる'))
+  ]);
+  draw();
+}
+async function deleteSeason(id) {
+  const old = state.seasons.find(x => x.id === id); if (!old) return;
+  if (!await U.ask({ title: 'シーズンを消す', body: `「${old.name}」を消します。対局の記録は消えません。`, ok: '消す', danger: true })) return;
+  const k = state.seasons.findIndex(x => x.id === id); if (k < 0) return;
+  state.seasons.splice(k, 1); save(); renderStats();
+  offerUndo('シーズンを消しました', () => {
+    if (state.seasons.some(x => x.id === id)) return;
+    state.seasons.splice(Math.min(k, state.seasons.length), 0, old); ui.season = id;
+    save(); if (ui.screen === 'stats') renderStats(); toast('元に戻しました');
+  });
 }
 
 // ひとりの成績のくわしい内容（推移・最近の試合・相手ごとの対戦成績）
 function openPlayer(key) {
-  const src = statsSource();
-  const st = calcStats(src.sessions, src.carry).find(x => x.key === key);
+  const src = statsNow(), st = src.stats.find(x => x.key === key);
   if (!st || !st.games) return;
   const d = playerDetail(src.sessions, key);
   const recent = d.games.slice(-12);
@@ -768,7 +876,7 @@ function openPlayer(key) {
     h('h3', null, st.name),
     h('div.pd-head', null,
       h('div.pd-total', { class: cls(st.total) }, fmtPt1(st.total), h('small', null, 'pt')),
-      h('div.pd-range', null, rangeTitle(ui.range), st.carryPt ? ` ・ 繰越 ${fmtPt1(st.carryPt)} を含む` : '')),
+      h('div.pd-range', null, rangeTitle(), st.carryPt ? ` ・ 繰越 ${fmtPt1(st.carryPt)} を含む` : '')),
     h('div.pd-grid', null,
       fact('試合', String(st.games), `${st.sessionCount}回の対局`),
       fact('平均順位', st.avgRank.toFixed(2)),
@@ -835,6 +943,7 @@ function ruleFromUI() {
   return sanitizeRule(r) || r;
 }
 function renderSettings() {
+  renderMemberNow();
   const ml = clear($('set-members'));
   [0, 1, 2, 3].forEach(i => ml.appendChild(memberInput(i)));
   const sel = clear($('rule-preset'));
@@ -846,12 +955,14 @@ function renderSettings() {
   updateRuleLabels();
   renderCarry();
   renderBackupInfo();
+  $('now-sync').textContent = sharing() ? '共有中' : '';
 }
 function fillSelect(sel, modes) {
   if (sel.options.length) return;
   modes.forEach(m => sel.appendChild(h('option', { value: m.id }, m.name)));
 }
 function updateRuleLabels() {
+  $('now-rule').textContent = ruleLabel(state.rule);
   const rule = ruleFromUI();
   $('rule-preset').value = matchPreset(rule);
   const oka = (rule.ret - rule.start) * 4 / 1000;
@@ -884,6 +995,7 @@ function onRuleInput() { state.rule = ruleFromUI(); save(); updateRuleLabels(); 
 /* ---- 繰越ポイント（過去の累計） ---- */
 let carryText = '';
 function renderCarry() {
+  $('now-carry').textContent = state.carry.length ? `${state.carry.length}人` : 'なし';
   const box = clear($('carry-list')), list = state.carry;
   if (!list.length) { box.appendChild(h('div.empty', null, 'まだ登録がありません')); return; }
   const total = round1(list.reduce((a, c) => a + c.pt, 0)), ok = toTenths(total) === 0;
@@ -974,8 +1086,8 @@ function allSessionsForExport(curTitle) {
 }
 function exportData() {
   const all = allSessionsForExport('対局中データ');
-  if (!all.length && !state.carry.length) { toast('書き出すデータがありません'); return; }
-  const blob = new Blob([JSON.stringify({ app: 'mahjong-settle', version: 3, exportedAt: Date.now(), archives: all, carry: state.carry }, null, 2)], { type: 'application/json' });
+  if (!all.length && !state.carry.length && !state.seasons.length) { toast('書き出すデータがありません'); return; }
+  const blob = new Blob([JSON.stringify({ app: 'mahjong-settle', version: 3, exportedAt: Date.now(), archives: all, carry: state.carry, seasons: state.seasons }, null, 2)], { type: 'application/json' });
   download(blob, `mahjong_backup_${ymd()}.json`);
   writeKey(KEY_EXPORT, String(Date.now()));
   if (ui.screen === 'history') renderBackupNote();
@@ -991,6 +1103,7 @@ function exportCsv() {
 }
 function renderBackupInfo() {
   const last = Number(readKey(KEY_EXPORT)) || 0;
+  $('now-backup').textContent = last ? `${fmtDate(last).slice(0, 10)}` : 'まだ';
   $('backup-last').textContent = last ? `最後の書き出し: ${fmtDate(last)}（${Math.floor((Date.now() - last) / DAY)}日前）` : 'まだ書き出したことがありません';
 }
 function importData(ev) {
@@ -998,7 +1111,7 @@ function importData(ev) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = async () => {
-    let fresh, newCarry, incoming;
+    let fresh, newCarry, newSeasons, incoming;
     try {
       const data = JSON.parse(reader.result);
       if (data.app !== 'mahjong-settle' || !Array.isArray(data.archives)) throw new Error('このアプリのバックアップファイルではありません');
@@ -1009,13 +1122,16 @@ function importData(ev) {
       // 繰越ポイントは、まだ登録のない名前だけ追加する（すでにある名前は上書きしない）
       const knownCarry = new Set(state.carry.map(c => nameKey(c.name)));
       newCarry = sanitizeCarry(data.version >= 3 ? data.carry : []).filter(c => !knownCarry.has(nameKey(c.name)));
+      const knownIds = new Set(state.seasons.map(x => x.id)), knownSeasons = new Set(state.seasons.map(seasonKey));
+      newSeasons = sanitizeSeasons(data.seasons).filter(x => !knownIds.has(x.id) && !knownSeasons.has(seasonKey(x)));
     } catch (e) { toast('読み込めませんでした: ' + e.message, 4500); return; }
-    if (!fresh.length && !newCarry.length) { toast('新しいデータはありませんでした（すべて登録済み）'); return; }
-    const what = `対局 ${fresh.length} 件${newCarry.length ? `と、繰越ポイント ${newCarry.length} 人ぶん` : ''}`;
+    if (!fresh.length && !newCarry.length && !newSeasons.length) { toast('新しいデータはありませんでした（すべて登録済み）'); return; }
+    const what = [`対局 ${fresh.length} 件`, newCarry.length ? `繰越ポイント ${newCarry.length} 人ぶん` : '', newSeasons.length ? `シーズン ${newSeasons.length} 件` : ''].filter(Boolean).join('、');
     if (!await U.ask({ title: 'バックアップの読み込み', body: `${what}を追加します。\n（登録済みの対局 ${incoming.length - fresh.length} 件は除きます）`, ok: '追加する' })) return;
     fresh.forEach(s => { if (!s.endedAt && !s.dateText) s.endedAt = Date.now(); state.archives.push(s); });
     state.archives.sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0));
     state.carry = sanitizeCarry(state.carry.concat(newCarry));
+    state.seasons = state.seasons.concat(newSeasons);
     save(); refreshKnownNames();
     if (ui.screen === 'history') renderHistory();
     if (ui.screen === 'settings') renderCarry();
@@ -1358,7 +1474,7 @@ function renderTbEntry() {
   const L = tb.live;
   $('tb-entry').classList.toggle('on', !!L);
   $('tb-entry-title').textContent = L ? '点棒モードにもどる' : '点棒モード';
-  if (!L) { $('tb-entry-sub').textContent = 'アガリを1局ずつ入れると、点数を自動で計算します'; return; }
+  if (!L) { $('tb-entry-sub').textContent = 'アガリを1局ずつ入れて自動計算'; return; }
   const R = tbRun(L);
   $('tb-entry-sub').textContent = R.end ? `終局しました（${L.hands.length}局）。結果を記録してください` : `${tbHandName(R.ri, R.hb)} ・ ${L.hands.length}局を記録${L.claim && L.claim.st === 'wait' ? ' ・ 申告を確認中' : ''}`;
 }
@@ -1410,9 +1526,6 @@ function renderTbSetup() {
   const S = tb.setup, names = names4(), rule = state.rule, ok = tbStartOk(rule) && (S.mode === 'all' || S.me >= 0);
   const guests = share.room ? share.room.peers.size : 0;
   add(clear($('tb-main')), h('div.tb-setup', null, [
-    h('div.tb-intro', null,
-      h('div.tb-intro-ic', { 'aria-hidden': 'true' }, h('i.stick'), h('i.stick'), h('i.stick')),
-      h('p', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりをスマホが計算します。終局したら、局の記録ごと自動で試合として残ります。スマホを横にすると、横向きの画面になります。')),
     card('このスマホの画面', null, [
       h('div.tb-viewopts.tb-viewseg', { role: 'radiogroup', 'aria-label': 'このスマホの画面' },
         [['me', '自分の点数', 'それぞれのスマホで、アガリを申告・承諾する', TB_MODE_ICON.me], ['all', '全員の点数', 'この1台で、全員の分を入れる（記録係）', TB_MODE_ICON.all]].map(([k, t, sub, d]) =>
@@ -1429,13 +1542,13 @@ function renderTbSetup() {
       h('p.hint.center', null, tb.sel >= 0 ? 'もう1人タップすると、席を入れかえます' : '2人をタップすると、席を入れかえます。東の人が起家（最初の親）です。'),
       state.current.names.every(n => n.trim() === '') ? h('div.board-hint', null, h('span', null, '名前を入れておくと、成績が名前ごとに残ります。'), h('button.pill.on', { type: 'button', onclick: openMembers }, '名前を入れる')) : null
     ]),
-    card('ルール', null, [
+    h('details.card.sec', { open: !!S.rules, ontoggle: e => { S.rules = e.target.open; } },
+      h('summary', null, h('h2', null, 'ルール'), h('span.sec-now', null, [S.opt.len === 'ton' ? '東風戦' : '半荘戦', S.opt.tobi ? '飛びあり' : '飛びなし', S.opt.west ? '西入あり' : ''].filter(Boolean).join('・'))),
       MJTenbou.optRows(S.opt, opt => { S.opt = opt; renderTbSetup(); }),
-      h('p.hint', null, `持ち点 ${fmtScore(rule.start)}点 ・ ${ruleLabel(rule)}（設定のルール）。残った供託は、終局のときトップがもらいます。`)
-    ]),
+      h('p.hint', null, `持ち点 ${fmtScore(rule.start)}点 ・ ${ruleLabel(rule)}（設定のルール）。残った供託は、終局のときトップがもらいます。`)),
     h('button.btn.primary', { type: 'button', disabled: !ok, onclick: tbStart }, 'この席で始める'),
     !tbStartOk(rule) ? h('p.err', null, '設定のルールの持ち点を、100点単位（1,000〜200,000点）にしてください') : (S.mode === 'me' && S.me < 0 ? h('p.hint.center', null, '「あなたはどの人？」をえらんでください') : null),
-    h('button.link', { type: 'button', onclick: closeTenbou }, '対局画面にもどる')
+    h('p.hint', null, 'アガリや流局を1局ずつ入れると、点棒のやりとりを計算します。終局したら、局の記録ごと試合として残ります。スマホを横にすると、横向きの画面になります。')
   ]));
 }
 function tbSeatTap(k) {
@@ -1821,10 +1934,11 @@ function tbRemote(id, o) {
 /* =========================================
    ボタン（data-act）と起動
 ========================================= */
+function openRule() { showScreen('settings'); $('sec-rule').open = true; }
 const ACT = {
   go: a => showScreen(a),
   openShare, openSeat, openMembers, openTenbou, closeTenbou,
-  record: recordGame, cancelEdit, finish: finishSession, discard: discardSession,
+  openEntry, openRule, finish: finishSession,
   carryPaste: openCarryPaste, carryAdd: () => openCarryEdit(null),
   export: exportData, exportCsv, import: () => $('import-file').click(),
   range: a => setRange(a)
@@ -1874,6 +1988,7 @@ window.addEventListener('pagehide', touchShare);
 load();
 tbLoad();
 migrateOnlineHost();
+ui.season = readKey(KEY_SEASON);
 if (RANGE_NAME[readKey(KEY_RANGE)]) ui.range = readKey(KEY_RANGE);
 else if (readKey(KEY_RANGE) === 'year') ui.range = 'season';   // 前のバージョンの「今年」
 U.Tabs($('seg'), KEY_SEG);

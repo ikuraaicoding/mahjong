@@ -172,40 +172,81 @@ test('calcStats: 名前ごとにまとめる', () => {
   ok(Math.abs(taro.avgPt - 47.2 / 3) < 1e-9);
   eq(taro.top2Rate, 2 / 3);
 });
-test('monthBounds / seasonBounds / sessionsInRange', () => {
-  eq(L.sessionsInRange([S1, S2], L.seasonBounds(2026)).map(s => s.id), ['s1']);
+test('monthBounds / sessionsInRange', () => {
   eq(L.sessionsInRange([S1, S2], L.monthBounds(new Date(2026, 10, 30, 12).getTime())).map(s => s.id), ['s1']);
   eq(L.sessionsInRange([S1, S2], L.monthBounds(new Date(2026, 11, 2).getTime())).length, 0);
   eq(L.sessionsInRange([S1, S2], null).length, 2);
 });
-test('シーズン: 区切りと、終わったかどうか', () => {
-  eq(L.seasonOf(new Date(2025, 11, 31, 23, 59, 59).getTime()), 2025);
-  eq(L.seasonOf(new Date(2026, 0, 1).getTime()), 2026);
-  eq([L.seasonOf(null), L.seasonOf(1e300)], [null, null]);
-  eq(L.seasonEnded(2025, new Date(2025, 11, 31, 23, 59).getTime()), false);
-  eq(L.seasonEnded(2025, new Date(2026, 0, 1).getTime()), true);
+const FOUR = ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'];
+const G1 = [45200, 31000, 18800, 5000], G2 = [12000, 38000, 30500, 19500];
+const day = (y, m, d, hh, mm) => new Date(y, m - 1, d, hh || 12, mm || 0).getTime();
+test('シーズン: 決めた4人がそろった試合だけを数える（席順・表記ゆれは問わない）', () => {
+  const sn = L.sanitizeSeason({ id: 'sn1', name: ' 春リーグ ', members: FOUR, from: '2026-01-01', to: '2026-12-31' });
+  eq(sn.name, '春リーグ');
+  const a = mkSession('a', FOUR, [G1], R1030, day(2026, 3, 1));
+  const b = mkSession('b', ['サクラ', 'ﾀﾛｳ ', 'ハナコ', 'ジロウ'], [G2], R1030, day(2026, 4, 1));
+  const guest = mkSession('c', ['タロウ', 'ハナコ', 'ジロウ', 'ケン'], [G1, G2], R1030, day(2026, 5, 1));
+  const before = mkSession('d', FOUR, [G2], R1030, day(2025, 12, 31));
+  const r = L.seasonResult([a, b, guest, before], sn);
+  eq([r.games, r.sessions.map(s => s.id)], [2, ['a', 'b']]);
+  eq(r.stats.map(x => x.name).sort(), FOUR.slice().sort());
+  // タロウ: +65.2（1位）と、2件目は2番目の席で 38,000点（1位）
+  eq(r.stats[0].name, 'タロウ'); eq(r.stats[0].rank, 1); eq(r.stats[0].rankCounts[0], 2);
+  eq(tenthsSum(r.stats.map(x => x.total)), 0);
+  eq(L.seasonResult([guest], sn).games, 0);
 });
-test('シーズン: 年をまたいだ対局は試合ごとに分け、日時の分からない試合は入れない', () => {
+test('シーズン: 期間の区切り（終わりの日も入る）と、終わったかどうか', () => {
+  const sn = L.sanitizeSeason({ name: 'x', members: FOUR, from: '2026-04-01', to: '2026-06-30' });
+  const at = t => L.seasonResult([mkSession('s', FOUR, [G1], R1030, t)], sn).games;
+  eq([at(day(2026, 3, 31, 23, 59)), at(day(2026, 4, 1, 0, 1)), at(day(2026, 6, 30, 23, 59)), at(new Date(2026, 6, 1).getTime() + 1000)], [0, 1, 1, 0]);
+  eq([L.seasonEnded(sn, day(2026, 6, 30, 23, 59)), L.seasonEnded(sn, new Date(2026, 6, 1).getTime())], [false, true]);
+  eq(L.seasonPeriod(sn), '2026/4/1〜6/30');
+  const open = L.sanitizeSeason({ name: 'x', members: FOUR });
+  eq([L.seasonEnded(open), L.seasonPeriod(open)], [false, '期間の指定なし']);
+  eq(L.seasonPeriod(Object.assign({}, open, { from: '2026-04-01' })), '2026/4/1〜');
+  eq(L.seasonPeriod(Object.assign({}, open, { to: '2027-03-31' })), '〜2027/3/31');
+  eq(L.seasonPeriod(Object.assign({}, sn, { to: '2027-03-31' })), '2026/4/1〜2027/3/31');
+});
+test('シーズン: 期間を決めなければ、日時の分からない試合も入る', () => {
+  const old = L.sessionFromLegacy({ title: 'むかし', date: '', names: FOUR, scores: [[10], [-10], [5], [-5]] });
+  const open = L.sanitizeSeason({ name: 'x', members: FOUR });
+  eq(L.seasonResult([old], open).games, 1);
+  eq(L.seasonResult([old], Object.assign({}, open, { from: '2020-01-01' })).games, 0);
+});
+test('シーズン: おかしな内容は受け付けない', () => {
+  const base = { id: 'q1', name: 'A', members: FOUR, from: '2026-01-01', to: '2026-12-31' };
+  [{ name: '  ' }, { members: FOUR.slice(0, 3) }, { members: ['タロウ', 'ﾀﾛｳ', 'ジロウ', 'サクラ'] }, { members: ['', 'b', 'c', 'd'] }, { members: null }]
+    .forEach(x => eq(L.sanitizeSeason(Object.assign({}, base, x)), null));
+  const s = L.sanitizeSeason(Object.assign({}, base, { from: '2026-02-30', to: 5 }));
+  eq([s.from, s.to], ['', '']);
+  const sw = L.sanitizeSeason(Object.assign({}, base, { from: '2026-12-31', to: '2026-01-01' }));
+  eq([sw.from, sw.to], ['2026-01-01', '2026-12-31']);
+  eq(L.sanitizeSeasons([base, base, null, { a: 1 }]).length, 1);
+  eq(L.sanitizeSeasons('x'), []);
+  eq(L.seasonKey(base), L.seasonKey(Object.assign({}, base, { id: 'q2', members: FOUR.slice().reverse() })));
+});
+test('1年ごと（全員）: 年をまたいだ対局は試合ごとに分け、日時の分からない試合は入れない', () => {
   // 23:59 と 0:00 の試合
-  const nye = mkSession('nye', ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], [[45200, 31000, 18800, 5000], [12000, 38000, 30500, 19500]], R1030, new Date(2025, 11, 31, 23, 59).getTime());
-  const old = L.sessionFromLegacy({ title: 'むかし', date: '', names: ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], scores: [[10], [-10], [5], [-5]] });
-  const dated = L.sessionFromLegacy({ title: '日付あり', date: '2024/05/03 21:40', names: ['タロウ', 'ハナコ', 'ジロウ', 'サクラ'], scores: [[10], [-10], [5], [-5]] });
-  eq(L.seasonList([nye, old, dated, S1]), { years: [2026, 2025, 2024], undated: 1 });
-  const a = L.seasonResult([nye, old], 2025), b = L.seasonResult([nye, old], 2026);
+  const nye = mkSession('nye', FOUR, [G1, G2], R1030, new Date(2025, 11, 31, 23, 59).getTime());
+  const old = L.sessionFromLegacy({ title: 'むかし', date: '', names: FOUR, scores: [[10], [-10], [5], [-5]] });
+  const dated = L.sessionFromLegacy({ title: '日付あり', date: '2024/05/03 21:40', names: FOUR, scores: [[10], [-10], [5], [-5]] });
+  eq(L.seasonYears([nye, old, dated, S1]), { years: [2026, 2025, 2024], undated: 1 });
+  const a = L.seasonResult([nye, old], L.yearSeason(2025)), b = L.seasonResult([nye, old], L.yearSeason(2026));
   eq([a.games, a.top.map(x => x.name), a.top[0].total], [1, ['タロウ'], 65.2]);
   eq([b.games, b.top.map(x => x.name)], [1, ['ハナコ']]);
-  eq(tenthsSum(a.stats.map(x => x.total)), 0);
-  eq(L.seasonResult([nye], 2020), { year: 2020, sessions: [], games: 0, stats: [], top: [] });
+  const none = L.seasonResult([nye], L.yearSeason(2020));
+  eq([none.games, none.stats, none.top], [0, [], []]);
+  eq([L.seasonOf(null), L.seasonOf(1e300)], [null, null]);
 });
 test('シーズン: 同点は同順位、文章', () => {
-  const r = L.seasonResult([S1, S2], 2025);
+  const r = L.seasonResult([S1, S2], L.yearSeason(2025));
   eq(r.stats.map(x => x.rank), [1, 1, 3, 3]);
   eq(r.top.length, 2);
-  const t = L.buildSeasonText(L.seasonResult([S1, S2], 2026), false).split('\n');
-  eq(t.slice(0, 3), ['【2026シーズン】途中経過', '2試合・1回の対局', '']);
+  const t = L.buildSeasonText(L.seasonResult([S1, S2], L.yearSeason(2026)), false).split('\n');
+  eq(t.slice(0, 3), ['【2026年（全員）】途中経過', '2試合・1回の対局', '']);
   eq(t.length, 7);
   ok(/^1位 ハナコ  \+\d+\.\dpt（2試合・平均1\.50位）$/.test(t[3]), t[3]);
-  ok(L.buildSeasonText(r, true).startsWith('【2025シーズン】最終結果'));
+  ok(L.buildSeasonText(r, true).startsWith('【2025年（全員）】最終結果'));
 });
 test('parseDateText', () => {
   const t = L.parseDateText('2024/05/03 21:40');
@@ -305,6 +346,12 @@ test('mergeIntoMainStorage: 同じ対局は二重に入れない', () => {
   ok(a.ok && a.added);
   const b = L.mergeIntoMainStorage(a.json, sess);
   ok(b.ok && !b.added);
+});
+test('mergeIntoMainStorage: 作ったシーズンと繰越は消えない', () => {
+  const sn = L.sanitizeSeason({ id: 'sn1', name: 'リーグ', members: FOUR, from: '2026-01-01', to: '2026-12-31' });
+  const raw = JSON.stringify({ v: 3, current: L.newSession(), archives: [], rule: null, carry: [{ id: 'c1', name: 'タロウ', pt: 5, games: 1 }], seasons: [sn] });
+  const d = JSON.parse(L.mergeIntoMainStorage(raw, mkSession('m1', FOUR, [G1], R1030, day(2026, 3, 1))).json);
+  eq([d.archives.length, d.seasons, d.carry.length], [1, [sn], 1]);
 });
 test('mergeIntoMainStorage: 前に保存した対局の続きは入れかえる', () => {
   const mk = rows => L.modelToSession(L.parseSnap(L.sessionToSnap(sessionOf(rows, R1030), R1030, 1, 1)).model, 'T', 5);

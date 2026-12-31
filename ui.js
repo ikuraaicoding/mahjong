@@ -9,7 +9,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_TAGS = new Set(['svg', 'line', 'polyline', 'polygon', 'circle', 'text', 'path', 'rect', 'g']);
 const PC = ['var(--p1)', 'var(--p2)', 'var(--p3)', 'var(--p4)'];
 const HEX = ['#e5585f', '#4f8fe8', '#e8a13a', '#c46bb6'];   // app.css の --p1〜--p4 と同じ色
-const ROW_H = 58, ROW_GAP = 6;                               // app.css の .b-row / .board と合わせる
 const $ = id => document.getElementById(id);
 
 /* ---------- DOM ヘルパー ----------
@@ -102,6 +101,7 @@ function openSheet(kind, nodes, onClose) {
   if (!sheetK) sheetReturn = document.activeElement;
   sheetK = kind;
   const s = $('sheet'); clear(s);
+  s.dataset.kind = kind;   // 大きさをシートごとに変えるため（app.css）
   s.appendChild(grip());
   add(s, nodes);
   labelSheet(s);
@@ -163,7 +163,8 @@ document.addEventListener('pointerup', dragEnd);
 document.addEventListener('pointercancel', dragEnd);
 
 // 確認・入力のシート（confirm / prompt の代わり）。OK → true / 入力した文字、やめる → false / null
-// o = { title, body: 文字 | ノード, input: { value, label, max, placeholder }, below: 入力欄の下に出すノード, ok, cancel, danger }
+// o = { title, body: 文字 | ノード, input: { value, label, max, placeholder }, below: 入力欄の下に出すノード, ok, cancel, danger,
+//       extra: { label, fn } いちばん下に出す、もうひとつの選び方 }
 function ask(o) {
   return new Promise(resolve => {
     let done = false;
@@ -179,7 +180,8 @@ function ask(o) {
       o.below || null,
       h('div.sheet-actions', null,
         h('button.btn' + (o.danger ? '.danger' : '.primary'), { type: 'button', onclick: ok }, o.ok || 'OK'),
-        o.cancel === false ? null : h('button.link', { type: 'button', onclick: () => closeSheet() }, o.cancel || 'やめる'))
+        o.cancel === false ? null : h('button.link', { type: 'button', onclick: () => closeSheet() }, o.cancel || 'やめる'),
+        o.extra ? h('button.link.danger', { type: 'button', onclick: () => { closeSheet(); o.extra.fn(); } }, o.extra.label) : null)
     ], () => fin(inp ? null : false));
     // マウスとキーボードの端末では、すぐ打てるように入力欄を選んでおく（スマホではキーボードが出てしまうので、しない）
     if (inp && window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) { try { inp.focus({ preventScroll: true }); inp.select(); } catch (e) { /* 動きは同じ */ } }
@@ -256,7 +258,7 @@ function Board(el) {
     order.forEach((p, pos) => {
       const r = rows[p];
       if (!anim) r.style.setProperty('transition', 'none');
-      r.style.setProperty('transform', 'translateY(' + (pos * (ROW_H + ROW_GAP)) + 'px)');
+      r.style.setProperty('transform', 'translateY(calc(' + pos + ' * (var(--row-h) + var(--row-gap))))');
       r.classList.toggle('lead', pos === 0 && !empty);
       if (!anim) { void r.offsetHeight; r.style.removeProperty('transition'); }
     });
@@ -374,18 +376,20 @@ function settle(entries) {
     h('span.tr-amt', null, t.pt.toFixed(1), h('small', null, 'pt')))));
 }
 
-/* ---------- 試合ログ（新しい順） ---------- */
-function gameLog(games, names, onOpen) {
+/* ---------- 試合ごとの表（1行 = 1試合。いちばん下に合計） ----------
+   onOpen(試合の id): 行を押したとき / can(試合): 押せる試合か（省くと全部） */
+function gameLog(games, names, onOpen, can) {
   if (!games.length) return h('div.empty', null, 'まだ試合がありません');
-  const box = h('div.log');
-  for (let idx = games.length - 1; idx >= 0; idx--) {
-    const g = games[idx];
-    box.appendChild(h('button.log-item', { type: 'button', onclick: () => onOpen(g.id) },
-      h('span.log-n', null, String(idx + 1), g.log ? h('i.stick.log-stick', { title: '点棒モードで記録', 'aria-label': '点棒モードで記録' }) : null),
-      h('span.log-cells', null, [0, 1, 2, 3].map(i => h('span.lc', { class: g.ranks[i] === 1 ? 'top' : null },
-        h('span', null, names[i]), h('b', { class: cls(g.pts[i]) }, fmtPt1(g.pts[i])))))));
-  }
-  return box;
+  const totals = sessionTotals({ games });
+  return h('div.tbl-wrap', null, h('table.tbl.log', null,
+    h('thead', null, h('tr', null, h('th', { 'aria-label': '試合' }, '#'), names.map((n, i) => h('th', { style: { '--pc': PC[i] } }, h('span.dot'), n)))),
+    h('tbody', null, games.map((g, k) => {
+      const go = onOpen && (!can || can(g)) ? () => onOpen(g.id) : null;
+      return h('tr', { class: go ? 'go' : null, onclick: go },
+        h('td.g', null, go ? h('button', { type: 'button', 'aria-label': `第${k + 1}試合をひらく` }, String(k + 1)) : String(k + 1), g.log ? h('i.stick.log-stick', { title: '点棒モードで記録', role: 'img', 'aria-label': '点棒モードで記録' }) : null),
+        [0, 1, 2, 3].map(i => h('td', { class: g.ranks[i] === 1 ? 'top' : null }, h('b', { class: cls(g.pts[i]) }, fmtPt1(g.pts[i])), h('small', null, `${g.ranks[i]}位${g.scores ? ' ' + fmtScore(g.scores[i]) : ''}`))));
+    })),
+    h('tfoot', null, h('tr', null, h('td.g', null, '計'), totals.map(t => h('td', null, h('b', { class: cls(t) }, fmtPt1(t))))))));
 }
 
 // 1試合の詳細の表
@@ -438,6 +442,34 @@ const KEYS = [['7'], ['8'], ['9'], ['BS', '⌫', 'fn', '1文字消す'], ['4'], 
 function keypad(el, onKey) {
   clear(el);
   KEYS.forEach(k => el.appendChild(h('button.key', { type: 'button', class: k[2] || null, 'aria-label': k[3] || null, onclick: () => onKey(k[0]) }, k[1] || k[0])));
+}
+/* 持ち点を入れるシート。4人の行・数字のキー・記録ボタンが、スクロールしないで1画面に入る
+   o = { key(k), select(i), record(), cancel(): 修正をやめる, close(): 閉じたとき } */
+function EntrySheet(o) {
+  const title = h('h3'), note = h('span.head-note'), rows = h('div.e-rows'), msg = h('div.draft-msg', { 'aria-live': 'polite' }), pad = h('div.keypad');
+  const btn = h('button.btn.primary#record-btn', { type: 'button', onclick: () => o.record() });
+  const stop = h('button.link', { type: 'button', hidden: true, onclick: () => o.cancel() }, '修正をやめる');
+  keypad(pad, k => o.key(k));
+  const box = h('div.entry', null, h('div.entry-l', null, h('div.sheet-head', null, title, note), rows, msg), h('div.entry-r', null, pad, btn, stop));
+  return {
+    open() { openSheet('entry', box, o.close || null); },
+    close() { if (sheetK === 'entry') closeSheet(); },
+    get isOpen() { return sheetK === 'entry'; },
+    get ready() { return !btn.disabled; },
+    // v = { title, note, button, ready, editing, input, draft, names }
+    render(v) {
+      title.textContent = v.title; note.textContent = v.note || '';
+      entryRows(rows, v.input, v.draft, v.names, i => o.select(i));
+      draftMsg(msg, v.draft, v.input.vals, !!v.editing);
+      btn.textContent = v.button; btn.disabled = !v.ready;
+      stop.hidden = !v.editing;
+    }
+  };
+}
+// 入力をひらくボタンの文字
+function entryLabel(no, input, editing) {
+  if (editing) return `第${no}試合の修正を続ける`;
+  return input.vals.some(v => v !== '') ? `第${no}試合の入力を続ける` : `第${no}試合を入力する`;
 }
 function entryAdvance(input, rule) {
   const d = draftGame(input.vals, rule);
@@ -607,6 +639,6 @@ window.MJUI = {
   openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
   Board, chart, settle, gameLog, gameTable, standings,
-  entryRows, draftMsg, keypad, entryKey, keyFromEvent, Tabs, SeatUI
+  EntrySheet, entryLabel, entryKey, keyFromEvent, Tabs, SeatUI
 };
 })();

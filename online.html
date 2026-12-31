@@ -108,23 +108,18 @@
   </div>
 
   <div id="t-rest">
-  <div class="card">
-    <div class="card-head">
-      <h2>総合順位</h2>
-      <div class="head-actions"><button type="button" class="pill" id="b-seat">席決め</button><button type="button" class="pill" id="b-myseat">自分の席</button></div>
-    </div>
-    <div class="board" id="board"></div>
+  <div class="card tight"><div class="board" id="board" role="group" aria-label="総合順位"></div></div>
+
+  <!-- ホストに入力を許可された人だけ。持ち点は、下から出るシートで入れる -->
+  <button type="button" class="btn primary open-entry" id="open-entry" hidden>第1試合を入力する</button>
+  <div class="acts n4">
+    <button type="button" class="act" id="b-myseat">自分の席</button>
+    <button type="button" class="act" id="b-seat">席決め</button>
+    <button type="button" class="act" id="b-save">履歴に保存</button>
+    <button type="button" class="act" id="b-quit">退出</button>
   </div>
 
-  <div class="card" id="input-panel" hidden>
-    <div class="card-head"><h2 id="input-title">第1試合</h2><span class="head-note">入力を許可されています</span></div>
-    <div class="e-rows" id="entry-rows"></div>
-    <div class="draft-msg" id="draft-msg" aria-live="polite"></div>
-    <div class="keypad" id="keypad"></div>
-    <button type="button" class="btn primary" id="record-btn" disabled>記録する</button>
-  </div>
-
-  <div class="card">
+  <div class="card tight">
     <div class="seg" role="tablist" id="seg" aria-label="表示の切り替え">
       <button type="button" role="tab" data-seg="chart" aria-controls="pane-chart">推移</button>
       <button type="button" role="tab" data-seg="settle" aria-controls="pane-settle">精算</button>
@@ -135,13 +130,8 @@
     <div id="pane-log" role="tabpanel" hidden></div>
   </div>
 
-  <p class="note" id="viewer-note">点数はホストが入力します。ホストに入力を許可されると、ここに入力欄が出ます。</p>
-
-  <div class="end-actions">
-    <div class="checks"><label class="check"><span>終わったら自動で自分の履歴に保存</span><input type="checkbox" id="auto-save"></label></div>
-    <button type="button" class="btn" id="b-save">いますぐ自分の履歴に保存</button>
-    <button type="button" class="link" id="b-quit">退出する</button>
-  </div>
+  <div class="checks"><label class="check"><span>終わったら自動で自分の履歴に保存</span><input type="checkbox" id="auto-save"></label></div>
+  <p class="hint" id="viewer-note">点数はホストが入力します。許可されると、入力のボタンが出ます。</p>
   </div>
 </section>
 

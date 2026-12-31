@@ -4,7 +4,7 @@
  *  - 受け取ったデータは sync.js で型・範囲を検査し、画面は ui.js（DOM と textContent だけ）で出す
  *  - 同期するのは名前・ルール・各試合の持ち点だけ。順位とポイントは、このスマホで計算し直す
  *  - 入力を許可されたら、ホストに「記録のお願い」を送れる（記録を決めるのはホスト）
- *  - ホストが対局を終えたら、その結果を自分の履歴にもワンタップで保存できる
+ *  - ホストが対局を終えたら、その結果を自分の履歴にも自動で保存する（オフにもできる。そのときはワンタップで保存）
  *  - ホストが点棒モードのときは、局ごとの点数がそのまま映る（入力を許可されたら、この画面から局の結果やリーチも入れられる）
  */
 (function () {
@@ -12,7 +12,7 @@
 const U = window.MJUI, R = window.NomiRoom;
 const { h, clear, PC, toast } = U;
 const $ = id => document.getElementById(id);
-const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last', KEY_TBSEG = 'mj_guest_tb_seg';
+const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SAVED = 'mj_guest_saved', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last', KEY_TBSEG = 'mj_guest_tb_seg';
 const LEGACY_KEYS = ['mahjong_pNames', 'mahjong_archives', 'mahjong_app2_scores'];
 const CODE_RE = /MJ1~[A-Za-z0-9_-]{22}~[A-Za-z0-9_-]{20,120}/;
 const GUEST_RESUME_MS = 6 * 3600 * 1000;   // 開き直したとき、これより最近まで参加していたら、同じ卓につなぎ直す
@@ -356,8 +356,14 @@ $('t-people').addEventListener('click', () => U.openSheet('people', peopleNodes(
 /* =====================================================================
    自分の履歴に保存（麻雀精算アプリの「履歴」に入る）
 ===================================================================== */
-function autoSave() { try { return localStorage.getItem(KEY_AUTO) === '1'; } catch (e) { return false; } }
-function setAutoSave(on) { try { if (on) localStorage.setItem(KEY_AUTO, '1'); else localStorage.removeItem(KEY_AUTO); } catch (e) { /* 覚えられなくても動く */ } }
+// 自動で保存するか。はじめはオン（オフにした人だけ '0' を覚えておく）
+function autoSave() { try { return localStorage.getItem(KEY_AUTO) !== '0'; } catch (e) { return true; } }
+function setAutoSave(on) {
+  try { localStorage.setItem(KEY_AUTO, on ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ }
+  $('auto-save').checked = on;
+}
+$('auto-save').checked = autoSave();
+$('auto-save').addEventListener('change', e => setAutoSave(e.target.checked));
 function saveToHistory(m, title) {
   let raw;
   try { raw = localStorage.getItem(KEY_MAIN); } catch (e) { return { ok: false, why: 'この端末に保存できませんでした' }; }
@@ -365,13 +371,16 @@ function saveToHistory(m, title) {
   const session = modelToSession(m, title, Date.now());
   if (!session || !session.games.length) return { ok: false, why: '保存できる試合がありません' };
   attachLogs(session);   // 点棒モードで記録した試合は、局の記録もいっしょに
-  const r = mergeIntoMainStorage(raw, session);
+  let prev = null;
+  try { prev = localStorage.getItem(KEY_SAVED); } catch (e) { /* 分からなければ、新しい対局として入れる */ }
+  const r = mergeIntoMainStorage(raw, session, prev);
   if (!r.ok) return r;
   if (!r.added) return { ok: true, added: false };
   try { localStorage.setItem(KEY_MAIN, r.json); } catch (e) { return { ok: false, why: 'この端末に保存できませんでした' }; }
-  return { ok: true, added: true };
+  try { localStorage.setItem(KEY_SAVED, session.id); } catch (e) { /* 続きを入れかえられないだけ */ }
+  return { ok: true, added: true, updated: r.updated };
 }
-const savedMsg = r => (!r.ok ? r.why : (r.added ? '自分の履歴に保存しました（麻雀精算の「履歴」に入ります）' : '同じ内容の対局が、すでに履歴にあります'));
+const savedMsg = r => (!r.ok ? r.why : r.updated ? '自分の履歴の記録に、続きの試合を足しました' : (r.added ? '自分の履歴に保存しました（麻雀精算の「履歴」に入ります）' : '同じ内容の対局が、すでに履歴にあります'));
 async function saveWithTitle(m) {
   if (!m || !m.games.length) { toast('まだ試合がありません'); return; }
   const t = await U.ask({ title: '自分の履歴に保存', body: 'この卓の記録を、このスマホの麻雀精算の「履歴」に入れます。', input: { value: m.title || todayTitle(), label: '対局の名前', max: 40 }, ok: '保存する' });
@@ -400,7 +409,7 @@ function onFin(f) {
     h('div.sheet-sec', null, '精算'),
     U.settle(settlementEntries(m)),
     saved ? h('p.draft-msg', { class: saved.ok ? 'ok' : 'warn' }, savedMsg(saved)) : null,
-    h('label.check', null, h('span', null, 'これからは自動で自分の履歴に保存する'), chk),
+    h('label.check', null, h('span', null, '終わったら自動で自分の履歴に保存'), chk),
     h('div.sheet-actions', null,
       done ? null : h('button.btn.primary', { type: 'button', onclick: () => { const r = saveToHistory(m, m.title || todayTitle()); toast(savedMsg(r), 3600); if (r.ok) U.closeSheet(); } }, '自分の履歴に保存'),
       h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像で送る'),

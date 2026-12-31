@@ -306,6 +306,20 @@ test('mergeIntoMainStorage: 同じ対局は二重に入れない', () => {
   const b = L.mergeIntoMainStorage(a.json, sess);
   ok(b.ok && !b.added);
 });
+test('mergeIntoMainStorage: 前に保存した対局の続きは入れかえる', () => {
+  const mk = rows => L.modelToSession(L.parseSnap(L.sessionToSnap(sessionOf(rows, R1030), R1030, 1, 1)).model, 'T', 5);
+  const list = json => JSON.parse(json).archives;
+  const one = mk(ROWS.slice(0, 1)), all = mk(ROWS), a = L.mergeIntoMainStorage(null, one);
+  const b = L.mergeIntoMainStorage(a.json, all, one.id);
+  ok(b.updated); eq(list(b.json).map(s => [s.id, s.games.length]), [[all.id, ROWS.length]]);
+  // 保存した対局と違うとき・続きでないときは、別の対局として入れる
+  eq(list(L.mergeIntoMainStorage(a.json, all).json).length, 2);
+  eq(list(L.mergeIntoMainStorage(a.json, all, 'other').json).length, 2);
+  const other = mk(ROWS.slice(1).concat(ROWS.slice(0, 1)));
+  eq(list(L.mergeIntoMainStorage(a.json, other, one.id).json).length, 2);
+  const renamed = mk(ROWS); renamed.names[0] = 'べつの人';
+  eq(list(L.mergeIntoMainStorage(a.json, renamed, one.id).json).length, 2);
+});
 test('parseSeat: 伏せた牌の中身は受け取らない', () => {
   const s = L.seatNew(n => 0, false);
   L.seatPick(s, 0);

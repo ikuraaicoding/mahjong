@@ -183,8 +183,15 @@ function modelToSession(model, title, now) {
   });
 }
 
-// 麻雀精算アプリの保存データ(文字列)に、対局を1件追加する。同じ内容があれば追加しない
-function mergeIntoMainStorage(raw, session) {
+// next は prev の続きか（同じメンバーで、prev の試合がそのまま先頭に並んでいる）
+function isContinuation(prev, next) {
+  return prev.games.length > 0 && prev.games.length < next.games.length &&
+    sessionKey(prev) === sessionKey({ names: next.names, games: next.games.slice(0, prev.games.length) });
+}
+/* 麻雀精算アプリの保存データ(文字列)に、対局を1件追加する。同じ内容があれば追加しない
+   prevId: 前に参加画面から保存した対局。その続きなら（途中で保存した・ホストが対局を再開した）、
+           同じ試合が2回数えられないよう、増やさずに入れかえる */
+function mergeIntoMainStorage(raw, session, prevId) {
   let data = null;
   if (raw) {
     try { data = JSON.parse(raw); } catch (e) { return { ok: false, why: 'いまの保存データを読めませんでした' }; }
@@ -196,8 +203,13 @@ function mergeIntoMainStorage(raw, session) {
   const carry = data ? sanitizeCarry(data.carry) : [];
   const known = new Set(arch.concat([cur]).map(sessionKey));
   if (known.has(sessionKey(session))) return { ok: true, added: false, json: raw };
+  const k = prevId ? arch.findIndex(a => a.id === prevId && isContinuation(a, session)) : -1;
+  if (k >= 0) {
+    const [old] = arch.splice(k, 1);
+    old.games.forEach((g, i) => { if (g.log && !session.games[i].log) session.games[i].log = g.log; });
+  }
   arch.unshift(session);
-  return { ok: true, added: true, json: JSON.stringify({ v: 3, current: cur, archives: arch, rule, carry }) };
+  return { ok: true, added: true, updated: k >= 0, json: JSON.stringify({ v: 3, current: cur, archives: arch, rule, carry }) };
 }
 
 /* ---------- 席決め（オンライン同期）。決まりごとは logic.js の seat〜 ----------

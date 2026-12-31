@@ -18,7 +18,7 @@ const DAY = 24 * 3600 * 1000;
 
 let state = { current: newSession(), archives: [], rule: cloneRule(MJ_PRESETS[0]), carry: [] };
 let input = { vals: ['', '', '', ''], active: 0, editingId: null };
-let ui = { screen: 'play', detailId: null, range: 'all' };
+let ui = { screen: 'play', detailId: null, range: 'all', season: null };   // season: 見ているシーズンの年（null = 今年）
 let saveWarned = false;
 let lastRaw = null;   // 最後に読み書きした保存データ（ほかのタブが履歴を足したら、戻ってきたときに読み直す）
 
@@ -654,16 +654,18 @@ async function resumeSession(id) {
 ========================================= */
 const DIST = ['#f3dc9f', '#b89a4e', '#5b6270', '#b04f48'];
 const pct = v => Math.round(v * 100) + '%';
-const RANGE_NAME = { all: '全期間', year: '今年', month: '今月' };
+const RANGE_NAME = { all: '全期間', season: 'シーズン', month: '今月' };
+const thisSeason = () => seasonOf(Date.now());
+const shownSeason = () => (ui.season === null ? thisSeason() : ui.season);
 function rangeTitle(kind) {
   const d = new Date();
-  return kind === 'year' ? `${d.getFullYear()}年` : (kind === 'month' ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '全期間');
+  return kind === 'season' ? seasonName(shownSeason()) : (kind === 'month' ? `${d.getFullYear()}年${d.getMonth() + 1}月` : '全期間');
 }
+const statsSessions = () => state.archives.concat($('stats-cur').checked ? [state.current] : []);
 // いま見ている期間の対局と繰越
 function statsSource() {
-  const range = rangeBounds(ui.range);
-  const sessions = sessionsInRange(state.archives.concat($('stats-cur').checked ? [state.current] : []), range);
-  return { sessions, carry: (!range && $('stats-carry').checked) ? state.carry : [] };
+  const range = ui.range === 'season' ? seasonBounds(shownSeason()) : (ui.range === 'month' ? monthBounds() : null);
+  return { sessions: sessionsInRange(statsSessions(), range), carry: (!range && $('stats-carry').checked) ? state.carry : [] };
 }
 function distBar(counts, games) {
   return [
@@ -677,21 +679,23 @@ function renderStats() {
     b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
   });
   $('stats-carry-row').hidden = ui.range !== 'all';
+  renderSeason();
   const src = statsSource();
   const stats = calcStats(src.sessions, src.carry);
   const games = src.sessions.reduce((a, s) => a + s.games.length, 0);
   $('stats-sub').textContent = `${rangeTitle(ui.range)}${games ? ` ・ ${games}試合` : ''}`;
   const list = clear($('stats-list'));
   if (!stats.length) {
-    list.appendChild(h('div.card', null, h('div.empty', null, ui.range === 'all' ? '試合を記録すると、ここに名前ごとの累計が出ます' : `${RANGE_NAME[ui.range]}の試合はまだありません`)));
+    list.appendChild(h('div.card', null, h('div.empty', null, ui.range === 'all' ? '試合を記録すると、ここに名前ごとの累計が出ます' : `${ui.range === 'season' ? rangeTitle('season') : '今月'}の試合はまだありません`)));
     return;
   }
+  const allTotals = stats.map(s => s.total);
   stats.forEach((s, idx) => {
-    const has = s.games > 0;
+    const has = s.games > 0, no = rankOf(allTotals, idx);   // 同じポイントなら同じ順位
     const carryLine = (s.carryPt !== 0 || s.carryGames > 0) ? `繰越 ${fmtPt1(s.carryPt)}${s.carryGames ? `（${s.carryGames}試合）` : ''} を含む` : '';
     const detail = has ? `最高 ${fmtPt1(s.best)} ／ 最低 ${fmtPt1(s.worst)} ／ ${s.sessionCount} 回の対局` : 'このアプリで記録した試合はまだありません';
-    list.appendChild(h('button.st-card', { type: 'button', class: idx === 0 ? 'first' : null, disabled: !has, onclick: () => openPlayer(s.key), 'aria-label': `${idx + 1}位 ${s.name} ${fmtPt1(s.total)}ポイント。くわしく見る` },
-      h('div.st-head', null, h('div.st-no', null, String(idx + 1)), h('div.st-name', null, s.name), h('div.st-total', { class: cls(s.total) }, fmtPt1(s.total)), has ? h('span.st-go', { 'aria-hidden': 'true' }, '›') : null),
+    list.appendChild(h('button.st-card', { type: 'button', class: no === 1 ? 'first' : null, disabled: !has, onclick: () => openPlayer(s.key), 'aria-label': `${no}位 ${s.name} ${fmtPt1(s.total)}ポイント。くわしく見る` },
+      h('div.st-head', null, h('div.st-no', null, String(no)), h('div.st-name', null, s.name), h('div.st-total', { class: cls(s.total) }, fmtPt1(s.total)), has ? h('span.st-go', { 'aria-hidden': 'true' }, '›') : null),
       h('div.st-meta', null,
         h('div', null, String(s.games), h('small', null, '試合')),
         h('div', null, has ? s.avgRank.toFixed(2) : '-', h('small', null, '平均順位')),
@@ -704,7 +708,51 @@ function renderStats() {
 function setRange(kind) {
   if (!RANGE_NAME[kind]) return;
   ui.range = kind; writeKey(KEY_RANGE, kind);
+  if (kind === 'season') ui.season = null;   // 開いたときは今年のシーズンから
   renderStats();
+}
+
+/* ---- シーズン（1年ごとの結果） ---- */
+// 見ているシーズンの結果（上）と、これまでのシーズンの一覧（下）
+function renderSeason() {
+  const box = clear($('season-box')), past = clear($('season-list'));
+  if (ui.range !== 'season') return;
+  const all = statsSessions(), found = seasonList(all), now = thisSeason();
+  const years = Array.from(new Set(found.years.concat([now]))).sort((a, b) => b - a);
+  if (years.indexOf(shownSeason()) < 0) ui.season = null;
+  const year = shownSeason(), at = years.indexOf(year), r = seasonResult(all, year), ended = seasonEnded(year);
+  const step = (label, mark, k) => h('button.sn-step', { type: 'button', 'aria-label': label, disabled: years[k] === undefined, onclick: () => setSeason(years[k]) }, mark);
+  add(box, h('div.card.sn-card', null,
+    h('div.sn-nav', null,
+      step('前のシーズン', '‹', at + 1),
+      h('div.sn-title', { 'aria-live': 'polite' }, h('h2', null, seasonName(year)), h('span', null, `${year}/1/1〜12/31 ・ ${ended ? '終了' : '開催中'}`)),
+      step('次のシーズン', '›', at - 1)),
+    r.games ? [
+      h('div.sn-top', null,
+        h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
+        h('div.sn-label', null, ended ? '優勝' : '現在の首位'),
+        h('div.sn-name', null, r.top.map(x => x.name).join('・')),
+        h('div.sn-pt', { class: cls(r.top[0].total) }, fmtPt1(r.top[0].total), h('small', null, 'pt'))),
+      h('div.btn-row', null,
+        h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像で送る'),
+        h('button.btn.sm', { type: 'button', onclick: () => copySeason(r, ended) }, '結果をコピー'))
+    ] : null));
+  const rows = found.years.map(y => seasonResult(all, y));
+  if (rows.length > 1 || (rows.length && rows[0].year !== year)) {
+    past.appendChild(card('シーズンごとの結果', null, h('div.sn-rows', null, rows.map(x => h('button.sn-row', { type: 'button', class: x.year === year ? 'on' : null, 'aria-current': x.year === year ? 'true' : null, onclick: () => { setSeason(x.year); window.scrollTo(0, 0); } },
+      h('div.sn-y', null, h('b', null, String(x.year)), h('small', null, `${x.games}試合`)),
+      h('div.sn-w', null, h('small', null, seasonEnded(x.year) ? '優勝' : '現在の首位'), h('span', null, x.top.map(t => t.name).join('・'))),
+      h('b.sn-p', { class: cls(x.top[0].total) }, fmtPt1(x.top[0].total)))))));
+  }
+  add(past, h('p.hint', null, 'シーズンは1月1日〜12月31日です。年をまたいだ対局は、試合ごとの日時で分けます。繰越ポイントは入りません。',
+    found.undated ? `日時の分からない試合が${found.undated}試合あり、どのシーズンにも入っていません（全期間には入ります）。` : null));
+}
+function setSeason(year) {
+  ui.season = year === thisSeason() ? null : year;
+  renderStats();
+}
+async function copySeason(r, ended) {
+  toast(await U.copyText(buildSeasonText(r, ended)) ? 'シーズンの結果をコピーしました' : 'コピーできませんでした');
 }
 
 // ひとりの成績のくわしい内容（推移・最近の試合・相手ごとの対戦成績）
@@ -1827,6 +1875,7 @@ load();
 tbLoad();
 migrateOnlineHost();
 if (RANGE_NAME[readKey(KEY_RANGE)]) ui.range = readKey(KEY_RANGE);
+else if (readKey(KEY_RANGE) === 'year') ui.range = 'season';   // 前のバージョンの「今年」
 U.Tabs($('seg'), KEY_SEG);
 renderAll();
 if (tb.open) showScreen('tenbou');   // 点棒モードのまま閉じていたら、そのまま続きから

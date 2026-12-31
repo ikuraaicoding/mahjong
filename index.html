@@ -116,15 +116,17 @@
   <div class="page-head"><h1 class="page-title">成績</h1><span class="page-sub" id="stats-sub"></span></div>
   <div class="seg range" id="stats-range" role="radiogroup" aria-label="集計する期間">
     <button type="button" role="radio" data-act="range" data-arg="all" data-range="all">全期間</button>
-    <button type="button" role="radio" data-act="range" data-arg="year" data-range="year">今年</button>
+    <button type="button" role="radio" data-act="range" data-arg="season" data-range="season">シーズン</button>
     <button type="button" role="radio" data-act="range" data-arg="month" data-range="month">今月</button>
   </div>
+  <div id="season-box"></div>
   <div class="checks">
     <label class="check"><span>いま対局中の試合も含める</span><input type="checkbox" id="stats-cur" checked></label>
     <label class="check" id="stats-carry-row"><span>繰越ポイント（過去の累計）も含める</span><input type="checkbox" id="stats-carry" checked></label>
   </div>
   <div id="stats-list"></div>
   <p class="hint">名前をタップすると、ポイントの推移や、相手ごとの対戦成績が見られます。</p>
+  <div id="season-list"></div>
   <details class="fold"><summary>同じ名前のあつかい</summary><p class="hint">名前が同じ人は、すべての対局をまとめて累計します（全角・半角、大文字・小文字、空白の違いは同じ名前として扱います）。</p></details>
 </section>
 

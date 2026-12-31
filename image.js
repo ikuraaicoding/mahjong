@@ -49,22 +49,9 @@ function heading(ctx, y, label) {
   text(ctx, label, PAD + 26, y + 26, `800 30px ${SANS}`, C.text);
 }
 
-/* o = { title, sub, names[4], games: [{ pts, ranks }] }
-   順位・推移・精算を1枚にまとめる */
-function draw(o) {
-  const n = o.games.length;
-  const totals = [0, 1, 2, 3].map(i => round1(o.games.reduce((a, g) => a + g.pts[i], 0)));
-  const counts = [0, 1, 2, 3].map(i => [1, 2, 3, 4].map(r => o.games.filter(g => g.ranks[i] === r).length));
-  const order = [0, 1, 2, 3].sort((a, b) => totals[b] - totals[a] || a - b);
-  const transfers = calcTransfers([0, 1, 2, 3].map(i => ({ name: o.names[i], pt: totals[i] })));
-  const ROW = 146, ROWG = 16, CH = 330, TR = 94, TRG = 12;
-  const showChart = n >= 2;
-  let H = PAD + 76 + 42 + 58 + 46 + 40;           // 見出し・タイトル・説明
-  H += 4 * ROW + 3 * ROWG + 52;                   // 順位
-  if (showChart) H += 50 + CH + 52;               // 推移
-  H += 50 + (transfers.length ? transfers.length * (TR + TRG) - TRG : 70) + 40;   // 精算
-  H += 70;                                         // 下の署名
-
+/* 背景と見出し。label: アプリの名前の下 / 返り値の y から中身を描く */
+const HEAD_H = PAD + 76 + 42 + 58 + 46 + 40, FOOT_H = 70;
+function frame(H, label, title, sub) {
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
@@ -82,14 +69,38 @@ function draw(o) {
   ctx.fillStyle = goldFill(ctx, y, 76); rr(ctx, PAD, y, 76, 76, 20); ctx.fill(); ctx.restore();
   text(ctx, '麻', PAD + 38, y + 54, `700 44px ${SERIF}`, C.goldInk, 'center');
   text(ctx, '麻雀精算', PAD + 100, y + 34, `800 28px ${SANS}`, C.goldHi);
-  text(ctx, '対局の結果', PAD + 100, y + 68, `600 24px ${SANS}`, C.text2);
+  text(ctx, label, PAD + 100, y + 68, `600 24px ${SANS}`, C.text2);
   y += 76 + 42;
   ctx.font = `800 54px ${SANS}`;
-  text(ctx, fit(ctx, o.title, IW), PAD, y + 46, `800 54px ${SANS}`, C.text);
+  text(ctx, fit(ctx, title, IW), PAD, y + 46, `800 54px ${SANS}`, C.text);
   y += 58;
   ctx.font = `500 26px ${SANS}`;
-  text(ctx, fit(ctx, o.sub, IW), PAD, y + 30, `500 26px ${SANS}`, C.text2);
-  y += 46 + 40;
+  text(ctx, fit(ctx, sub, IW), PAD, y + 30, `500 26px ${SANS}`, C.text2);
+  return { cv, ctx, y: HEAD_H };
+}
+function sign(ctx, y) {
+  ctx.beginPath(); ctx.moveTo(W / 2 - 60, y); ctx.lineTo(W / 2 + 60, y); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(220,183,102,0.35)'; ctx.stroke();
+  text(ctx, '麻雀精算で記録', W / 2, y + 44, `600 22px ${SANS}`, C.text3, 'center');
+}
+
+/* o = { title, sub, names[4], games: [{ pts, ranks }] }
+   順位・推移・精算を1枚にまとめる */
+function draw(o) {
+  const n = o.games.length;
+  const totals = [0, 1, 2, 3].map(i => round1(o.games.reduce((a, g) => a + g.pts[i], 0)));
+  const counts = [0, 1, 2, 3].map(i => [1, 2, 3, 4].map(r => o.games.filter(g => g.ranks[i] === r).length));
+  const order = [0, 1, 2, 3].sort((a, b) => totals[b] - totals[a] || a - b);
+  const transfers = calcTransfers([0, 1, 2, 3].map(i => ({ name: o.names[i], pt: totals[i] })));
+  const ROW = 146, ROWG = 16, CH = 330, TR = 94, TRG = 12;
+  const showChart = n >= 2;
+  let H = HEAD_H;                                 // 見出し・タイトル・説明
+  H += 4 * ROW + 3 * ROWG + 52;                   // 順位
+  if (showChart) H += 50 + CH + 52;               // 推移
+  H += 50 + (transfers.length ? transfers.length * (TR + TRG) - TRG : 70) + 40;   // 精算
+  H += FOOT_H;                                     // 下の署名
+
+  const f = frame(H, '対局の結果', o.title, o.sub), cv = f.cv, ctx = f.ctx;
+  let y = f.y;
 
   // 順位
   order.forEach((p, k) => {
@@ -191,9 +202,46 @@ function draw(o) {
   }
   y += 40;
 
-  // 署名
-  ctx.beginPath(); ctx.moveTo(W / 2 - 60, y); ctx.lineTo(W / 2 + 60, y); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(220,183,102,0.35)'; ctx.stroke();
-  text(ctx, '麻雀精算で記録', W / 2, y + 44, `600 22px ${SANS}`, C.text3, 'center');
+  sign(ctx, y);
+  return cv;
+}
+
+/* シーズンの結果: 順位の一覧だけを1枚にする
+   o = { title, sub, stats: seasonResult の stats } */
+const SEASON_MAX = 40;   // 画像が長くなりすぎないように
+function drawSeason(o) {
+  const list = o.stats.slice(0, SEASON_MAX), rest = o.stats.length - list.length;
+  const ROW = 124, GAP = 14;
+  const { cv, ctx, y } = frame(HEAD_H + list.length * (ROW + GAP) - GAP + (rest ? 60 : 0) + 52 + FOOT_H, 'シーズンの結果', o.title, o.sub);
+  list.forEach((s, k) => {
+    const top = s.rank === 1, ry = y + k * (ROW + GAP);
+    rr(ctx, PAD, ry, IW, ROW, 26); ctx.fillStyle = C.surface2; ctx.fill();
+    if (top) {
+      const g = ctx.createLinearGradient(PAD, 0, PAD + IW * 0.7, 0);
+      g.addColorStop(0, 'rgba(220,183,102,0.22)'); g.addColorStop(1, 'rgba(220,183,102,0)');
+      ctx.fillStyle = g; ctx.fill();
+    }
+    rr(ctx, PAD + 0.75, ry + 0.75, IW - 1.5, ROW - 1.5, 26); ctx.lineWidth = 1.5; ctx.strokeStyle = top ? C.goldLine : C.border; ctx.stroke();
+    // 順位の札
+    const bx = PAD + 26, by = ry + (ROW - 72) / 2;
+    rr(ctx, bx, by, 72, 72, 18); ctx.fillStyle = top ? goldFill(ctx, by, 72) : C.surface3; ctx.fill();
+    text(ctx, String(s.rank), bx + 36, by + 51, `700 42px ${SERIF}`, top ? C.goldInk : C.text, 'center');
+    // 点数（右）
+    const tx = W - PAD - 30, pt = fmtPt1(s.total);
+    text(ctx, 'pt', tx, ry + 78, `700 24px ${NUM}`, C.text2, 'right');
+    ctx.font = `800 54px ${NUM}`;
+    const tw = ctx.measureText(pt).width;
+    text(ctx, pt, tx - 34, ry + 80, `800 54px ${NUM}`, ptColor(s.total), 'right');
+    // 名前と、試合数・平均順位・順位の回数
+    const nx = bx + 72 + 26, nmax = tx - 34 - tw - 24 - nx;
+    ctx.font = `800 40px ${SANS}`;
+    text(ctx, fit(ctx, s.name, nmax), nx, ry + 56, `800 40px ${SANS}`, C.text);
+    ctx.font = `600 23px ${SANS}`;
+    text(ctx, fit(ctx, `${s.games}試合　平均${s.avgRank.toFixed(2)}位　${s.rankCounts.join('-')}`, nmax), nx, ry + 96, `600 23px ${SANS}`, C.text2);
+  });
+  let end = y + list.length * (ROW + GAP) - GAP;
+  if (rest) { text(ctx, `ほか ${rest} 人`, W / 2, end + 46, `600 26px ${SANS}`, C.text2, 'center'); end += 60; }
+  sign(ctx, end + 52);
   return cv;
 }
 
@@ -211,13 +259,24 @@ async function openResult(s) {
   const rules = s.games.map(g => g.rule).filter(Boolean);
   const rule = s.rule || rules[rules.length - 1] || null;
   const sub = [st.day, `${s.games.length}試合`, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
+  await openImage(() => draw({ title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}.png`, `${s.title || '対局'} の結果の画像`);
+}
+/* シーズンの結果の画像。r = seasonResult の結果 / ended: 終わったシーズンか */
+async function openSeason(r, ended) {
+  if (!r || !r.games) { U.toast('まだ試合がありません'); return; }
+  const title = seasonName(r.year);
+  const sub = [ended ? '最終結果' : `途中経過（${stamp(Date.now()).day}）`, `${r.games}試合`, `${r.sessions.length}回の対局`].join(' ・ ');
+  await openImage(() => drawSeason({ title, sub, stats: r.stats }), `mahjong_season_${r.year}.png`, `${title} の結果の画像`);
+}
+// make() で描いた canvas を画像にして、送る・保存する画面を出す
+async function openImage(make, fname, alt) {
   let blob = null;
   try {
-    const cv = draw({ title: s.title || '対局', sub, names, games: s.games });
+    const cv = make();
     blob = await new Promise(res => cv.toBlob(res, 'image/png'));
   } catch (e) { blob = null; }
   if (!blob) { U.toast('画像を作れませんでした'); return; }
-  const fname = `mahjong_${st.file}.png`, url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
   let file = null;
   try { file = new File([blob], fname, { type: 'image/png' }); } catch (e) { file = null; }
   const canShare = !!(file && navigator.canShare && navigator.share && (() => { try { return navigator.canShare({ files: [file] }); } catch (e) { return false; } })());
@@ -227,7 +286,7 @@ async function openResult(s) {
   };
   U.openSheet('image', [
     h('h3', null, '結果を画像で送る'),
-    h('div.img-wrap', null, h('img.result-img', { src: url, alt: `${s.title || '対局'} の結果の画像`, width: 1080 })),
+    h('div.img-wrap', null, h('img.result-img', { src: url, alt, width: 1080 })),
     h('p.hint.center', null, canShare ? 'LINE などのアプリを選んで、そのまま送れます' : '画像を長押しすると、保存やコピーができます'),
     h('div.sheet-actions', null,
       canShare ? h('button.btn.primary', { type: 'button', onclick: send }, '画像を送る') : null,
@@ -236,5 +295,5 @@ async function openResult(s) {
   ], () => setTimeout(() => URL.revokeObjectURL(url), 4000));
 }
 
-window.MJImage = { draw, openResult };
+window.MJImage = { draw, openResult, openSeason };
 })();

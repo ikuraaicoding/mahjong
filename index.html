@@ -22,7 +22,7 @@
 <section id="screen-play" class="screen active" aria-label="対局">
   <header class="topbar">
     <div class="brand">
-      <div class="mark" aria-hidden="true">麻</div>
+      <div class="mark" aria-hidden="true"></div>
       <div class="brand-text">
         <div class="brand-title">麻雀精算</div>
         <button type="button" class="brand-sub" id="play-sub" data-act="openRule" aria-label="ルールを変える"></button>
@@ -37,7 +37,7 @@
     </div>
   </header>
 
-  <div class="card tight">
+  <div class="card tight felt">
     <div class="board" id="board" role="group" aria-label="総合順位"></div>
     <div class="board-hint" id="board-hint" hidden><span>まずはメンバーの名前を入れましょう。名前ごとに成績が残ります。</span><button type="button" class="pill on" data-act="openMembers">名前を入れる</button></div>
   </div>
@@ -124,7 +124,7 @@
   <details class="card sec" id="sec-members">
     <summary><h2>メンバー</h2><span class="sec-now" id="now-members"></span></summary>
     <div class="mem-list" id="set-members"></div>
-    <p class="hint">同じ名前の人は、これまでの対局も合わせて累計されます。過去に使った名前は候補に出ます。</p>
+    <p class="hint">同じ名前の人は、これまでの対局も合わせて累計されます。過去に使った名前は候補に出ます。左の顔を押すと、好きな動物に変えられます。</p>
   </details>
 
   <details class="card sec" id="sec-rule">

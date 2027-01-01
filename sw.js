@@ -1,9 +1,12 @@
 // 更新を配るときは CACHE_VERSION を上げる
-const CACHE_VERSION = 'mj-v24';
+const CACHE_VERSION = 'mj-v25';
 const FILES = [
   './', './index.html', './app.js', './app.css', './ui.js', './image.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
   './online.html', './online.js', './manifest.json', './icon-192.png', './icon-512.png',
-  './lib/qrcode.js', './lib/jsQR.js'
+  './lib/qrcode.js', './lib/jsQR.js',
+  './img/crown.webp', './img/felt.webp', './img/tile-back.webp', './img/tile-chun.webp', './img/tile-haku.webp', './img/tile-nan.webp', './img/tile-pei.webp', './img/tile-sha.webp', './img/tile-ton.webp', './img/trophy.webp',
+  './img/face-bear.webp', './img/face-cat.webp', './img/face-chick.webp', './img/face-dog.webp', './img/face-dragon.webp', './img/face-fox.webp', './img/face-frog.webp', './img/face-koala.webp',
+  './img/face-lion.webp', './img/face-monkey.webp', './img/face-owl.webp', './img/face-panda.webp', './img/face-penguin.webp', './img/face-pig.webp', './img/face-rabbit.webp', './img/face-tiger.webp'
 ];
 
 self.addEventListener('install', (e) => {

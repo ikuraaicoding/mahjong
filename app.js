@@ -13,6 +13,7 @@ const $ = id => document.getElementById(id);
 const KEY_MAIN = 'mahjong_v3', KEY_INPUT = 'mahjong_v3_input', KEY_SEG = 'mj_play_seg', KEY_SEAT_HAKU = 'mj_seat_haku';
 const KEY_SHARE = 'mj_share', KEY_NAME = 'mj_online_name', KEY_OLD_HOST = 'mj_online_host';
 const KEY_RANGE = 'mj_stats_range', KEY_SEASON = 'mj_season', KEY_EXPORT = 'mj_last_export', KEY_DETAIL_SEG = 'mj_detail_seg';
+const KEY_FACES = 'mj_faces';   // 名前ごとの顔（参加画面も、保存した対局の人の分を足す）
 const SHARE_RESUME_MS = 30 * 60 * 1000;   // 開き直したとき、これより最近まで共有していたら、同じQRのまま自動で再開する
 const DAY = 24 * 3600 * 1000;
 
@@ -24,6 +25,8 @@ let lastRaw = null;   // 最後に読み書きした保存データ（ほかの�
 
 const nm = i => displayName(state.current.names[i], i);
 const names4 = () => [0, 1, 2, 3].map(nm);
+let faces = sanitizeFaces(null);
+U.setFaces((name, seat) => faceOf(faces, name, seat));
 function cloneRule(r) { return copyRule(r); }
 function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
 function readKey(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
@@ -98,7 +101,16 @@ function migrateLegacy() {
   return { current: cur, archives: arc, rule: okRule };
 }
 
+function saveFaces() { writeKey(KEY_FACES, JSON.stringify(faces)); }
+// まだ顔のない人に顔を決めて覚える。名前を打っている途中には呼ばない（途中の文字の分までたまるので）
+function ensureFaces() {
+  const lists = [state.current].concat(state.archives).map(s => s.names)
+    .concat(state.seasons.map(x => x.members), [state.carry.map(c => c.name)]);
+  if (lists.filter(names => assignFaces(faces, names)).length) saveFaces();
+}
+
 function load() {
+  faces = sanitizeFaces(readJSON(KEY_FACES));
   try {
     const raw = readJSON(KEY_MAIN);
     if (raw && raw.v === 3) {
@@ -120,6 +132,7 @@ function load() {
     }
   } catch (e) { console.log('Load failed:', e); }
   try { lastRaw = localStorage.getItem(KEY_MAIN); } catch (e) { lastRaw = null; }
+  ensureFaces();
 }
 
 // 前のバージョンでは「みんなで同期」の画面でホストが別に記録していた。その卓を、この端末の対局に引き取る
@@ -417,7 +430,7 @@ function openFinished(s) {
   const top = [0, 1, 2, 3].filter(i => rankOf(totals, i) === 1).map(i => names[i]).join('・');
   U.openSheet('finished', [
     h('div.fin-hero', null,
-      h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
+      h('img.fin-trophy', { src: 'img/trophy.webp', alt: '' }),
       h('h3', null, 'おつかれさまでした'),
       h('p.fin-sub', null, `トップは ${top} さん`),
       h('p.fin-meta', null, `「${s.title}」・${s.games.length}試合を履歴に保存しました`)),
@@ -447,14 +460,33 @@ async function discardSession() {
 function memberInput(i) {
   const inp = h('input.txt', { type: 'text', maxlength: 12, list: 'known-names', placeholder: 'P' + (i + 1), autocomplete: 'off', 'aria-label': `P${i + 1}の名前` });
   inp.value = state.current.names[i];
-  inp.addEventListener('input', () => setName(i, inp.value));
-  return h('label.mem', { style: { '--pc': PC[i] } }, inp);
+  const img = U.face(nm(i), i), pick = h('div.face-pick', { role: 'group', 'aria-label': '顔をえらぶ', hidden: true });
+  const btn = h('button.face-btn', { type: 'button', 'aria-label': `P${i + 1}の顔を変える`, 'aria-expanded': 'false', onclick: () => {
+    if (!nameKey(state.current.names[i])) { toast('先に名前を入れてください。顔は名前ごとに覚えます'); inp.focus(); return; }
+    ensureFaces(); toggle(pick.hidden);
+  } }, img);
+  function show() {
+    const id = faceOf(faces, nm(i), i);
+    img.setAttribute('src', U.faceSrc(id));
+    Array.from(pick.children).forEach((b, k) => { b.classList.toggle('on', FACES[k] === id); b.setAttribute('aria-pressed', FACES[k] === id ? 'true' : 'false'); });
+  }
+  function toggle(on) {
+    if (on && !pick.firstChild) FACES.forEach((id, k) => pick.appendChild(h('button', { type: 'button', 'aria-label': FACE_NAMES[k], onclick: () => { setFace(i, id); toggle(false); btn.focus(); } }, h('img.face', { src: U.faceSrc(id), alt: '' }))));
+    pick.hidden = !on; btn.setAttribute('aria-expanded', on ? 'true' : 'false'); show();
+  }
+  inp.addEventListener('input', () => { setName(i, inp.value); show(); if (!nameKey(inp.value)) toggle(false); });
+  inp.addEventListener('change', () => { ensureFaces(); show(); renderBoard(false); shareChanged(); });
+  return h('div.mem', { style: { '--pc': PC[i] } }, h('div.mem-row', null, btn, inp), pick);
+}
+function setFace(i, id) {
+  faces[nameKey(state.current.names[i])] = id; saveFaces();
+  renderBoard(false); shareChanged();
 }
 function openMembers() {
   U.openSheet('members', [
     h('h3', null, 'メンバー'),
     h('div.mem-list', null, [0, 1, 2, 3].map(memberInput)),
-    h('p.hint', null, '同じ名前の人は、これまでの対局も合わせて累計されます。過去に使った名前は候補に出ます。'),
+    h('p.hint', null, '同じ名前の人は、これまでの対局も合わせて累計されます。過去に使った名前は候補に出ます。左の顔を押すと、好きな動物に変えられます。'),
     h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
   ]);
 }
@@ -567,7 +599,7 @@ function renderHistory() {
     list.appendChild(h('button.hist-item', { type: 'button', onclick: () => openDetail(s.id) },
       h('div.h-top', null, h('span.h-title', null, s.title || '無題の対局'), h('span.h-date', null, `${s.endedAt ? fmtDate(s.endedAt).slice(5) : (s.dateText || '')}　${s.games.length}試合`)),
       h('div.h-totals', null, [0, 1, 2, 3].map(i => h('div.h-tot', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
-        h('i', null, displayName(s.names[i], i)), h('b', { class: cls(totals[i]) }, fmtPt1(totals[i])))))));
+        U.face(displayName(s.names[i], i), i), h('i', null, displayName(s.names[i], i)), h('b', { class: cls(totals[i]) }, fmtPt1(totals[i])))))));
   });
 }
 function openDetail(id) { ui.detailId = id; showScreen('detail'); }
@@ -732,7 +764,7 @@ function statsTable(stats, topTag) {
       const tag = s.rank === 1 && topTag ? h('small.rt-tag', null, topTag) : (carry ? h('small', null, `繰越 ${fmtPt1(s.carryPt)}`) : null);
       return h('button.rt-row', { type: 'button', class: s.rank === 1 ? 'first' : null, disabled: !has, onclick: () => openPlayer(s.key),
         'aria-label': `${s.rank}位 ${s.name} ${fmtPt1(s.total)}ポイント${has ? `、${s.games}試合、平均${s.avgRank.toFixed(2)}位、トップ率${pct(s.topRate)}。くわしく見る` : ''}` },
-        h('span.rt-no', null, String(s.rank)), h('span.rt-name', null, h('b', null, s.name), tag),
+        h('span.rt-who', null, U.face(s.name), h('span.rt-no', null, String(s.rank))), h('span.rt-name', null, h('b', null, s.name), tag),
         h('span.c-g', null, has ? String(s.games) : '–'), h('span', null, has ? s.avgRank.toFixed(2) : '–'), h('span.c-t', null, has ? pct(s.topRate) : '–'),
         h('b.rt-pt', { class: cls(s.total) }, fmtPt1(s.total)));
     }));
@@ -873,7 +905,7 @@ function openPlayer(key) {
   const sessName = x => (x.title || '無題の対局') + (x.t ? `（${fmtDate(x.t).slice(0, 10)}）` : '');
   const fact = (label, value, sub) => h('div.pd-fact', null, h('span', null, label), h('b', null, value), sub ? h('small', null, sub) : null);
   U.openSheet('player', [
-    h('h3', null, st.name),
+    h('h3.pd-name', null, U.face(st.name), st.name),
     h('div.pd-head', null,
       h('div.pd-total', { class: cls(st.total) }, fmtPt1(st.total), h('small', null, 'pt')),
       h('div.pd-range', null, rangeTitle(), st.carryPt ? ` ・ 繰越 ${fmtPt1(st.carryPt)} を含む` : '')),
@@ -1087,7 +1119,7 @@ function allSessionsForExport(curTitle) {
 function exportData() {
   const all = allSessionsForExport('対局中データ');
   if (!all.length && !state.carry.length && !state.seasons.length) { toast('書き出すデータがありません'); return; }
-  const blob = new Blob([JSON.stringify({ app: 'mahjong-settle', version: 3, exportedAt: Date.now(), archives: all, carry: state.carry, seasons: state.seasons }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'mahjong-settle', version: 3, exportedAt: Date.now(), archives: all, carry: state.carry, seasons: state.seasons, faces }, null, 2)], { type: 'application/json' });
   download(blob, `mahjong_backup_${ymd()}.json`);
   writeKey(KEY_EXPORT, String(Date.now()));
   if (ui.screen === 'history') renderBackupNote();
@@ -1111,7 +1143,7 @@ function importData(ev) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = async () => {
-    let fresh, newCarry, newSeasons, incoming;
+    let fresh, newCarry, newSeasons, newFaces, incoming;
     try {
       const data = JSON.parse(reader.result);
       if (data.app !== 'mahjong-settle' || !Array.isArray(data.archives)) throw new Error('このアプリのバックアップファイルではありません');
@@ -1124,6 +1156,7 @@ function importData(ev) {
       newCarry = sanitizeCarry(data.version >= 3 ? data.carry : []).filter(c => !knownCarry.has(nameKey(c.name)));
       const knownIds = new Set(state.seasons.map(x => x.id)), knownSeasons = new Set(state.seasons.map(seasonKey));
       newSeasons = sanitizeSeasons(data.seasons).filter(x => !knownIds.has(x.id) && !knownSeasons.has(seasonKey(x)));
+      newFaces = sanitizeFaces(data.faces);
     } catch (e) { toast('読み込めませんでした: ' + e.message, 4500); return; }
     if (!fresh.length && !newCarry.length && !newSeasons.length) { toast('新しいデータはありませんでした（すべて登録済み）'); return; }
     const what = [`対局 ${fresh.length} 件`, newCarry.length ? `繰越ポイント ${newCarry.length} 人ぶん` : '', newSeasons.length ? `シーズン ${newSeasons.length} 件` : ''].filter(Boolean).join('、');
@@ -1132,6 +1165,7 @@ function importData(ev) {
     state.archives.sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0));
     state.carry = sanitizeCarry(state.carry.concat(newCarry));
     state.seasons = state.seasons.concat(newSeasons);
+    mergeFaces(faces, newFaces); ensureFaces(); saveFaces();
     save(); refreshKnownNames();
     if (ui.screen === 'history') renderHistory();
     if (ui.screen === 'settings') renderCarry();
@@ -1217,7 +1251,7 @@ function resumeShare() {
   });
 }
 
-function snapNow() { return sessionToSnap(state.current, state.rule, share.epoch, 0); }
+function snapNow() { return sessionToSnap(state.current, state.rule, share.epoch, 0, faces); }
 function snapOk(snap) {
   if (state.current.games.length <= SYNC_MAX_GAMES && snapEnvelopeSize(snap) <= SYNC_MAX_ENV) {
     if (share.bigWarned) { share.bigWarned = false; U.hideBanner(); }
@@ -1256,7 +1290,7 @@ function shareChanged() {
 // 対局を終えたとき: 終わった卓の記録を送る（参加者は、自分の履歴にも保存できる）
 function shareFinished(s) {
   const room = share.room; if (!room || !validRule(state.rule)) return;
-  const snap = sessionToSnap(s, state.rule, share.epoch, ++share.n);
+  const snap = sessionToSnap(s, state.rule, share.epoch, ++share.n, faces);
   if (snapEnvelopeSize(snap) > SYNC_MAX_ENV) return;
   const msg = finMsg(newId(), snap);
   room.bcast(msg, true);

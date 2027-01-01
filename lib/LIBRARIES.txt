@@ -6,3 +6,8 @@ SHA-256(同梱ファイル):
 BC40C8A15196236B2314DB0856F72CA0B49980CD5413B8C852A7349F5FEE0859  jsQR.js
 18AE399F81182BC9DE916E9C77B195DF20CC58D6F2D55A62B085A299F1BF1780  qrcode.js
 更新するときは、この手順をやり直すこと。
+
+画像（img フォルダ）
+- tile-*.webp: riichi-mahjong-tiles (CC0 1.0)  https://github.com/FluffyStuff/riichi-mahjong-tiles  ← 牌の地と絵柄を重ねて縮小。裏は赤から緑に変更
+- face-*.webp, crown.webp, trophy.webp: Fluent UI Emoji の 3D (MIT、LICENSE-fluentui-emoji.txt)  https://github.com/microsoft/fluentui-emoji  ← 縮小
+- felt.webp: このアプリのために作ったもの

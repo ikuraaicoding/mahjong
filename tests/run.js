@@ -614,11 +614,11 @@ test('自分から払うもの: 点棒を渡す・チョンボだけ', () => {
 });
 
 /* ---------- 動画（video.js の MP4） ---------- */
-function loadMux() {
+function loadVideo() {
   const win = { MJUI: {}, MJImage: { kit: {} } };
-  const ctx = vm.createContext({ window: win, Math, Uint8Array, DataView, Array });
+  const ctx = vm.createContext({ window: win, Math, Uint8Array, DataView, Array, String, Error });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'video.js'), 'utf8'), ctx, { filename: 'video.js' });
-  return win.MJVideo.mux;
+  return win.MJVideo;
 }
 // 箱（box）の一覧。中に箱が入るものは、たどって開く
 function boxes(buf, from, to, out) {
@@ -635,7 +635,7 @@ function boxes(buf, from, to, out) {
 }
 const vframe = (n, key, pts) => ({ data: Uint8Array.from({ length: n }, () => 7), key, pts });
 test('動画: MP4 の目次が、映像の位置と長さに合っている', () => {
-  const out = loadMux()({ w: 1080, h: 1920, fps: 30, avcC: [1, 100, 0, 40], frames: [vframe(50, true, 0), vframe(20, false, 1), vframe(30, true, 2)] });
+  const out = loadVideo().mux({ w: 1080, h: 1920, fps: 30, avcC: [1, 100, 0, 40], frames: [vframe(50, true, 0), vframe(20, false, 1), vframe(30, true, 2)] });
   const b = boxes(out, 0, out.length, {});
   eq(b.stco.u32(2), b.mdat.at);
   eq(b.mdat.end - b.mdat.at, 100);
@@ -645,19 +645,36 @@ test('動画: MP4 の目次が、映像の位置と長さに合っている', ()
   ok(!b.ctts && !b.elst);
   ok(b.moov.at < b.mdat.at, '目次が先');
 });
+test('動画: 音（snd の曲）を読んで、映像の長さに合わせて入れる', () => {
+  const V = loadVideo(), win = { MJUI: {} };
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'show.js'), 'utf8'), vm.createContext({ window: win, Math, Array, Object }), { filename: 'show.js' });
+  [['game', 3], ['season', 5]].forEach(([kind, most]) => {   // most: 1位のほかに、いちばん多く出す人数
+    const T = win.MJShow.timelineOf(kind, most), name = T.track, sec = T.end;
+    ok(T.off < T.list && T.list < T.rows[most - 1] && T.rows[1] < T.rows[0] && T.rows[0] < T.blade && T.blade < T.champ && T.champ < T.done && T.done < T.end, '進む順');
+    const a = V.readAac(new Uint8Array(fs.readFileSync(path.join(ROOT, 'snd', name + '.m4a'))));
+    eq(a.scale, 48000);
+    ok(a.frames.length * 1024 / a.scale >= sec, `${name} が演出より短い`);
+    const n = 45, out = V.mux({ w: 1080, h: 1920, fps: 30, avcC: [1], audio: a, frames: Array.from({ length: n }, (_, i) => vframe(10, i === 0, i)) });
+    const b = boxes(out, 0, out.length, {});   // 同じ名前の箱は、あとの音のほうが残る
+    const count = Math.ceil((1.5 * 48000 + a.delay) / 1024);
+    eq([b.stsz.u32(2), b.stco.u32(1), b.stsc.u32(3) + b.stsc.u32(6)], [count, 2, count]);
+    eq(b.stco.u32(2), b.mdat.at + 30 * 10);   // 1秒分の映像（30コマ）のうしろに、1秒分の音
+    eq(Array.from(out.slice(b.stco.u32(2), b.stco.u32(2) + 20)), Array.from(a.frames[0].slice(0, 20)));
+  });
+});
 test('動画: 見せる順と詰める順がちがうとき、ずれを書く', () => {
-  const out = loadMux()({ w: 1080, h: 1920, fps: 30, avcC: [1], frames: [vframe(5, true, 0), vframe(5, false, 2), vframe(5, false, 1)] });
+  const out = loadVideo().mux({ w: 1080, h: 1920, fps: 30, avcC: [1], frames: [vframe(5, true, 0), vframe(5, false, 2), vframe(5, false, 1)] });
   const b = boxes(out, 0, out.length, {});
   eq([0, 1, 2].map(i => b.ctts.u32(3 + i * 2) / 512), [1, 2, 0]);   // 0, +1, -1 を、全体で1コマうしろへ
   eq(b.elst.u32(3), 512);
   eq(b.stco.u32(2), b.mdat.at);
 });
 
-test('sw.js: 一覧のファイルがすべてあり、img の画像もすべて入っている', () => {
+test('sw.js: 一覧のファイルがすべてあり、画像と音もすべて入っている', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const files = sw.slice(sw.indexOf('['), sw.indexOf(']')).match(/'\.\/[^']+'/g).map(x => x.slice(3, -1));
   files.forEach(f => ok(fs.existsSync(path.join(ROOT, f)), f));
-  fs.readdirSync(path.join(ROOT, 'img')).forEach(f => ok(files.indexOf('img/' + f) >= 0, f));
+  ['img', 'snd'].forEach(dir => fs.readdirSync(path.join(ROOT, dir)).forEach(f => ok(files.indexOf(dir + '/' + f) >= 0, f)));
 });
 
 console.log(failures.join('\n'));

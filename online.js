@@ -365,6 +365,7 @@ function setAutoSave(on) {
   $('auto-save').checked = on;
 }
 MJShow.bindSwitch($('show-auto'));
+MJSound.guest(); MJSound.bindSwitch($('show-sound'));
 $('auto-save').checked = autoSave();
 $('auto-save').addEventListener('change', e => setAutoSave(e.target.checked));
 function saveToHistory(m, title) {

@@ -62,15 +62,15 @@ function frame(H, head, title, sub) {
   glow.addColorStop(0, 'rgba(220,183,102,0.2)'); glow.addColorStop(1, 'rgba(220,183,102,0)');
   ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
   // 右にうすく、大きな「1」
-  const one = ctx.createLinearGradient(0, 60, 0, 900);
+  const one = ctx.createLinearGradient(0, 288, 0, 1060);
   one.addColorStop(0, 'rgba(226,190,112,0.36)'); one.addColorStop(0.6, 'rgba(226,190,112,0.09)'); one.addColorStop(1, 'rgba(226,190,112,0)');
-  text(ctx, '1', W + 20, 900, `400 1160px ${DISP}`, one, 'right');
+  text(ctx, '1', W + 14, 1008, `400 1030px ${DISP}`, one, 'right');
 
   text(ctx, head, PAD - 4, 128, `400 92px ${DISP}`, C.text);
   ctx.font = `800 36px ${SANS}`;
   text(ctx, fit(ctx, title, IW), PAD, 186, `800 36px ${SANS}`, C.text);
   ctx.font = `500 25px ${SANS}`;
-  text(ctx, fit(ctx, sub, IW), PAD, 226, `500 25px ${SANS}`, C.text2);
+  text(ctx, fit(ctx, sub, IW), PAD, 226, `500 25px ${SANS}`, '#cfcabf');
   rule(ctx, HEAD_H - 2);
   return { cv, ctx, y: HEAD_H };
 }

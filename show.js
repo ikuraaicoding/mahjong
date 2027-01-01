@@ -1,8 +1,8 @@
 /* 麻雀精算: 結果発表（試合・対局・シーズンの結果を、画面いっぱいの演出で見せる）
  * 黒の画面に大きな見出し → 下の順位から1人ずつ → 金の帯が横切って1位。途中でタップすると、すぐ全部出る。
- * 動きはすべて CSS の transition（app.css）。ここではクラスを順に付けるだけ。
+ * 動きはすべて CSS の transition（app.css）。ここではクラスを順に付けるだけ。時刻は timelineOf（曲・動画と共通）。
  * 「動きを減らす」設定の端末では、動かさずに結果だけ出す。
- * logic.js / ui.js が先に必要。
+ * logic.js / ui.js / sound.js が先に必要。
  */
 (function () {
 'use strict';
@@ -22,6 +22,13 @@ const still = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion:
 
 // 文字の幅の目安（全角 = 1）。名前を、はみ出さない大きさで出すため
 const widthOf = t => Array.from(t).reduce((a, c) => a + (/[ -~｡-ﾟ]/.test(c) ? 0.6 : 1), 0);
+/* 進み方（秒）。snd/ の曲は BPM125（1拍 0.48 秒）で、この時刻に打つ音が入っている。変えるときは曲も作り直すこと。
+   n = 2位から下の人数。人数がちがっても、2位と1位が出る時刻は同じ */
+function timelineOf(kind, n) {
+  const big = kind !== 'game', last = big ? 2.88 : 1.92, step = big && n <= 3 ? 0.48 : 0.24, champ = big ? 4.32 : 2.88;
+  return { off: big ? 1.44 : 0.96, list: big ? 1.72 : 1.26, rows: Array.from({ length: n }, (_, i) => last - i * step), blade: champ - 0.43, champ,
+    done: champ + (big ? 1.2 : 0.7), end: big ? 10 : 8, track: big ? 'big' : 'game' };
+}
 // 下からせり上がる文字（枠の外は見えない）
 const rise = (sel, ...c) => h(sel + '.sw-m', null, h('span', null, c));
 
@@ -35,6 +42,7 @@ function play(o) {
   if (!champs.length) { if (o.onClose) o.onClose(); return; }
   const shown = rest.slice(0, MAX_ROWS), more = rest.length - shown.length;
   const back = document.activeElement, t0 = Date.now(), big = o.kind !== 'game';
+  const T = timelineOf(o.kind, shown.length), snd = window.MJSound;
   let timers = [], raf = 0, done = 0, closed = false;
   const counts = [];   // 数えながら出す点数 { el, v, from: 始めた時刻 }
 
@@ -95,12 +103,14 @@ function play(o) {
     rows.forEach(r => r.el.classList.add('in'));
     cancelAnimationFrame(raf); raf = 0;
     counts.forEach(c => { c.at = 0; c.set(c.v); });
+    if (snd) snd.jump();
     finish();
   }
   function close() {
     if (closed) return;
     closed = true; if (cur && cur.root === root) cur = null;
     timers.forEach(clearTimeout); cancelAnimationFrame(raf);
+    if (snd) snd.stop();
     document.removeEventListener('keydown', key, true);
     document.body.classList.remove('show-open'); U.setModal('show', false);
     root.classList.add('out'); setTimeout(() => root.remove(), still() ? 0 : 300);
@@ -124,18 +134,16 @@ function play(o) {
   cur = { root, close };
   document.body.appendChild(root); document.body.classList.add('show-open'); U.setModal('show', true);
   try { root.focus({ preventScroll: true }); } catch (e) { /* 同上 */ }
+  if (snd) snd.play(T.track, T.champ);
   if (still()) { skip(); return; }
-  const at = (ms, fn) => timers.push(setTimeout(fn, ms));
-  const step = big ? 420 : 240;
-  let t = 30;
-  at(t, () => root.classList.add('on-intro')); t += big ? 1500 : 850;
-  at(t, () => root.classList.add('off-intro')); t += 330;
-  at(t, () => root.classList.add('on-head', 'on-list')); t += 220;
-  rows.slice().reverse().forEach(r => { at(t, () => { r.el.classList.add('in'); startCount(r.pt); }); t += step; });
-  t += big ? 900 : 420;
-  at(t, () => root.classList.add('on-blade')); t += 430;   // 金の帯が画面をおおった瞬間に、1位を出す
-  at(t, champion); t += big ? 1200 : 700;
-  at(t, finish);
+  const at = (sec, fn) => timers.push(setTimeout(fn, sec * 1000 + 20));
+  at(0, () => root.classList.add('on-intro'));
+  at(T.off, () => root.classList.add('off-intro'));
+  at(T.list, () => root.classList.add('on-head', 'on-list'));
+  rows.forEach((r, i) => at(T.rows[i], () => { r.el.classList.add('in'); startCount(r.pt); }));   // 下の順位から
+  at(T.blade, () => root.classList.add('on-blade'));   // 金の帯が画面をおおった瞬間に、1位を出す
+  at(T.champ, champion);
+  at(T.done, finish);
 }
 
 /* ---------- 試合・対局・シーズンの結果を、play（と video.js）に渡す形にする ---------- */
@@ -169,5 +177,5 @@ const season = (r, ended, more) => play(Object.assign(seasonOf(r, ended), more))
 // 試合のあとに自動で出してよいか（ほかの画面をひらいている・見ていないときは、じゃましない）
 function canAuto() { return auto() && !cur && !U.sheetKind() && document.visibilityState === 'visible'; }
 
-window.MJShow = { play, game, session, season, gameOf, sessionOf, seasonOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };
+window.MJShow = { play, game, session, season, gameOf, sessionOf, seasonOf, timelineOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };
 })();

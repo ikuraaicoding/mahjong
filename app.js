@@ -2004,6 +2004,7 @@ window.addEventListener('pageshow', e => { if (e.persisted) document.dispatchEve
 window.addEventListener('pagehide', touchShare);
 
 MJShow.bindSwitch($('show-auto'));
+MJSound.bindSwitch($('show-sound'));
 load();
 tbLoad();
 migrateOnlineHost();

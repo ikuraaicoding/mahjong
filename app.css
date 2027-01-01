@@ -51,6 +51,10 @@ body {
   touch-action: manipulation;
 }
 body.sheet-open { overflow: hidden; }
+/* 画面のいちばん上に、無地の帯を置いておく。
+   新しい iOS は、上の端に近い中身を自動でぼかす。上に無地のものがあると、ぼかさずにその色でぬる */
+body:not(.tb-mode)::before, .show::before { content: ""; position: fixed; left: 0; right: 0; top: 0; z-index: 40; height: calc(env(safe-area-inset-top) + 5px); background: var(--bg); pointer-events: none; }
+.show::before { z-index: 1; background: #060607; }
 h1, h2, h3, p { margin: 0; }
 /* 見出しやボタンの日本語は、字詰めして引きしめる */
 h1, h2, h3, .btn, .pill, .tab, .seg button, .brand-title, .tb-title, .b-name, .e-name { font-feature-settings: "palt"; }
@@ -370,7 +374,7 @@ button.rt-row:disabled { cursor: default; }
 .tab:active { background: rgba(255,255,255,.05); }
 
 /* ----- シート・トースト・お知らせ ----- */
-#backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.62); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+#backdrop { position: fixed; inset: 0; z-index: 100; display: none; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.5); }
 #backdrop.open { display: flex; animation: fade .2s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 #sheet { width: 100%; max-width: 480px; max-height: 90vh; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 18px calc(22px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; border: 1px solid var(--border-2); border-bottom: 0; background: var(--sheet); box-shadow: 0 -24px 60px rgba(0,0,0,.55); animation: slideUp .3s var(--ease); }
@@ -1053,7 +1057,7 @@ body.show-open { overflow: hidden; }
 /* ----- 背景: 1位が出ると、大きな「1」と光がうかぶ ----- */
 .sw-bg { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
 .sw-bg i { position: absolute; font-style: normal; opacity: 0; }
-.sw-one { right: -4vmin; top: -7vh; padding: 0 .1em; font: 400 min(92vh, 190vw)/.86 var(--disp); color: transparent; background: linear-gradient(200deg, rgba(226,190,112,.42) 5%, rgba(226,190,112,.1) 48%, transparent 76%); -webkit-background-clip: text; background-clip: text; transform: translateX(16vw); transition: transform 1.6s var(--out), opacity .5s; }
+.sw-one { right: -4vmin; top: calc(84px + env(safe-area-inset-top) - .13em); padding: 0 .1em; font: 400 min(92vh, 190vw)/.86 var(--disp); color: transparent; background: linear-gradient(200deg, rgba(226,190,112,.42) 5%, rgba(226,190,112,.1) 48%, transparent 76%); -webkit-background-clip: text; background-clip: text; transform: translateX(16vw); transition: transform 1.6s var(--out), opacity .5s; }
 .sw-beam { left: -30%; top: -20%; width: 160%; height: 80%; background: radial-gradient(closest-side, rgba(220,183,102,.17), transparent); transition: opacity 1.2s; }
 .show.on-champ .sw-one { opacity: 1; transform: none; }
 .show.on-champ .sw-beam { opacity: 1; }
@@ -1072,15 +1076,16 @@ body.show-open { overflow: hidden; }
 .show.off-intro .sw-line { transform: scaleX(0); transform-origin: 100% 50%; transition: transform .4s var(--inout); }
 
 /* ----- 本編 ----- */
-.sw-in { position: relative; display: flex; flex-direction: column; min-height: 100%; max-width: 480px; margin: 0 auto; padding: calc(22px + env(safe-area-inset-top)) 24px calc(22px + env(safe-area-inset-bottom)); }
-.sw-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.16); opacity: 0; transition: opacity .5s; }
+.sw-in { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 100%; max-width: 480px; margin: 0 auto; padding: calc(22px + env(safe-area-inset-top)) 24px calc(22px + env(safe-area-inset-bottom)); }
+.sw-top { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.16); opacity: 0; transition: opacity .5s; }
+.sw-top::before { content: ""; position: absolute; z-index: -1; left: -100vw; right: -100vw; top: -120px; bottom: 0; background: #060607; }   /* 見出しのうしろには、何も重ねない */
 .show.on-head .sw-top { opacity: 1; }
 .show.on-head .sw-top .sw-m > span { transform: none; }
 .sw-h { flex: none; font: 400 30px/1 var(--disp); letter-spacing: .02em; }
 .sw-t { text-align: right; line-height: 1.4; }
 .sw-t1 { font-size: 13px; font-weight: 700; letter-spacing: .04em; }
 .sw-t1 > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sw-t2 { font-size: 12px; color: var(--text-2); }
+.sw-t2 { font-size: 12.5px; color: #cfcabf; }
 .k-game .sw-t1:only-child { padding-bottom: 2px; }
 
 /* 1位 */
@@ -1127,7 +1132,7 @@ body.show-open { overflow: hidden; }
 .sw-btn:active { opacity: .75; }
 
 /* ----- 画面を横切る金の帯（2枚重ね） ----- */
-.sw-blade { position: fixed; inset: -2px 0; overflow: hidden; pointer-events: none; }
+.sw-blade { position: fixed; z-index: 2; inset: -2px 0; overflow: hidden; pointer-events: none; }
 .sw-blade i { position: absolute; top: 0; bottom: 0; left: -45%; width: 190%; background: var(--metal); transform: translateX(-112%) skewX(-12deg); }
 .sw-blade i + i { background: #0c0b0a; }
 .show.on-blade .sw-blade i { transform: translateX(118%) skewX(-12deg); transition: transform .95s cubic-bezier(.65,.05,.3,1); }

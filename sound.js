@@ -98,5 +98,46 @@ async function tap(name) {
   } catch (e) { busy--; return null; }
 }
 
-window.MJSound = { on, guest, bindSwitch, play, jump, stop, raw, tap };
+/* ---------- スタッツ画面の効果音（短い音なので、ファイルを使わずその場で作る） ----------
+   seOpen() で鳴らせるようにして、画面を閉じるときに seClose() */
+let seBus = null, seHold = false, noise = null;
+function seOpen() {
+  if (!on() || seHold || !context()) return;
+  seHold = true; busy++; session('playback'); ctx.resume().catch(() => { /* 鳴らせなくても動く */ });
+  if (!seBus) {
+    const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+    seBus = ctx.createGain(); seBus.gain.value = 0.55; seBus.connect(comp);
+    noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const x = noise.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = Math.random() * 2 - 1;
+  }
+}
+function seClose() { if (!seHold) return; seHold = false; busy--; idle(); }
+// 音の高さ f → f2、長さ sec、大きさ v。wait 秒あとに鳴らす
+function tone(type, f, f2, sec, v, wait) {
+  const t = ctx.currentTime + (wait || 0), o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (f2 !== f) o.frequency.exponentialRampToValueAtTime(f2, t + sec);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+  o.connect(g); g.connect(seBus); o.start(t); o.stop(t + sec + 0.02);
+}
+// 風を切る音。peak: いちばん大きくなるところ（0〜1）
+function air(f, f2, sec, v, q, peak) {
+  const t = ctx.currentTime, s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noise; s.loop = true; b.type = 'bandpass'; b.Q.value = q;
+  b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(f2, t + sec);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + Math.max(0.003, sec * peak)); g.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+  s.connect(b); b.connect(g); g.connect(seBus); s.start(t, Math.random() * 0.5); s.stop(t + sec + 0.02);
+}
+const SCALE = [523.25, 587.33, 698.46, 783.99, 880, 1046.5, 1174.66, 1396.91];
+const SE = {
+  sweep() { air(260, 5200, 0.62, 0.5, 1.1, 0.62); },                                                    // 金の帯
+  hit() { tone('sine', 150, 38, 0.5, 0.95); air(2600, 500, 0.16, 0.5, 0.6, 0.02); tone('triangle', 1046.5, 1046.5, 0.9, 0.07); tone('sine', 1567.98, 1567.98, 1.1, 0.05); },   // 名前
+  stamp() { tone('sine', 210, 55, 0.2, 0.9); air(3400, 1200, 0.07, 0.6, 0.8, 0.02); tone('square', 95, 60, 0.07, 0.16); },   // タイプ
+  shine() { [1046.5, 1396.91, 1760, 2093].forEach((f, k) => tone('sine', f, f, 0.7 - k * 0.06, 0.1, k * 0.07)); },           // 1位の人だけ
+  rise() { air(700, 2600, 0.3, 0.14, 0.9, 0.5); },                                                      // 次の場面
+  pop(k) { const f = SCALE[Math.min(SCALE.length - 1, k || 0)]; tone('sine', f * 1.5, f, 0.13, 0.17); tone('triangle', f * 2, f * 2, 0.05, 0.04); },   // 1つずつ出るもの
+  tick() { tone('square', 2400, 1900, 0.014, 0.035); }                                                  // 数字が動くあいだ
+};
+function se(name, k) { if (!seHold || !ctx || ctx.state !== 'running') return; try { SE[name](k); } catch (e) { /* 鳴らせなくても動く */ } }
+
+window.MJSound = { se, seOpen, seClose, on, guest, bindSwitch, play, jump, stop, raw, tap };
 })();

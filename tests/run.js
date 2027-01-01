@@ -263,6 +263,42 @@ test('playerDetail: 推移と対戦成績', () => {
   eq(d.topStreak, 2);
   eq(d.best.id, 's2');
 });
+const AN = (rows, over) => L.analyzePlayers([Object.assign(mkSession('an', FOUR, rows, R1030, T0), over || {})]);
+test('analyzePlayers: 持ち点・トビ・接戦', () => {
+  const m = AN([[41000, 39000, 21000, -1000], [24000, 26000, 24500, 25500]]);
+  const taro = m.get(L.nameKey('タロウ')), hana = m.get(L.nameKey('ハナコ')), jiro = m.get(L.nameKey('ジロウ')), saku = m.get(L.nameKey('サクラ'));
+  eq([taro.avgScore, taro.topScore, taro.lastScore, taro.bigs, taro.busts], [32500, 41000, 24000, 1, 0]);
+  eq([saku.busts, saku.lastScore, saku.topScore], [1, -1000, null]);
+  eq(taro.close, { win: 1, lose: 3, rate: 0.25, missTop: 0, safeLast: 0 });
+  eq([hana.close.win, hana.close.lose, hana.close.missTop], [3, 1, 1]);
+  eq(jiro.close.safeLast, 1);
+  eq(saku.close.missTop, 1);
+  ok(taro.type === null && taro.places.length === 0, '少ないうちはタイプを出さない');
+});
+test('analyzePlayers: 同点は接戦に数えず、持ち点のない試合は順位だけ数える', () => {
+  const taro = L.analyzePlayers([S2]).get(L.nameKey('タロウ'));
+  eq([taro.close.win, taro.close.lose, taro.close.rate], [0, 0, null]);
+  const s = Object.assign({}, S1, { games: S1.games.map((g, i) => (i ? g : Object.assign({}, g, { scores: null }))) });
+  const a = L.analyzePlayers([s]).get(L.nameKey('タロウ'));
+  eq([a.games, a.scored, a.avgScore], [2, 1, 12000]);
+});
+test('analyzePlayers: 場面ごと（進行中の対局に最終戦はない）と、同卓のとき・いないとき', () => {
+  const rows = [[5000, 31000, 18800, 45200], [45200, 31000, 18800, 5000], [31000, 45200, 18800, 5000]], key = L.nameKey('タロウ');
+  eq(AN(rows).get(key).scenes, { first: { games: 1, avgRank: 4 }, afterLast: { games: 1, avgRank: 1 }, afterTop: { games: 1, avgRank: 2 }, final: { games: 1, avgRank: 2 } });
+  ok(!AN(rows, { endedAt: null }).get(key).scenes.final);
+  const w = L.analyzePlayers([S1, S2]).get(key).with;
+  eq(w.get(L.nameKey('ジロウ')), { games: 2, avgRank: 2.5, offGames: 1, offRank: 1 });
+  eq(w.get(L.nameKey('ハナコ')).offRank, null);
+});
+test('analyzePlayers: タイプと仲間内の順位', () => {
+  const m = AN(Array.from({ length: 12 }, () => [45200, 31000, 18800, 5000]));
+  eq(FOUR.map(n => m.get(L.nameKey(n)).type.name), ['王者型', '堅実型', '堅実型', '苦戦中']);
+  const p = m.get(L.nameKey('ハナコ')).places;
+  eq(p.map(x => [x.id, x.rank, x.of]), [['avgRank', 2, 4], ['topRate', 2, 4], ['lastRate', 1, 4], ['avgScore', 2, 4], ['bustRate', 1, 4]]);
+  eq(L.playerType({ games: 100, topRate: 0.25, lastRate: 0.26 }).name, 'バランス型');
+  eq(L.playerType({ games: 100, topRate: 0.35, lastRate: 0.33 }).name, '一発型');
+  eq(L.playerType({ games: 10, topRate: 0.3, lastRate: 0.3 }).name, 'バランス型');
+});
 test('buildCsv: BOM・ヘッダ・数式にならない', () => {
   const s = Object.assign({}, S1, { title: '=HYPERLINK("x")', names: ['+タロウ', 'ハナコ', 'ジロウ', 'サクラ'] });
   const csv = L.buildCsv([s], t => 'T' + t);

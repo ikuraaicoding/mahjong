@@ -373,7 +373,7 @@ function pane(o, base, alt, full) {
   const b = single(full, base + '_full', alt + '（完全版）'), all = { simple: a, full: b };
   let tabs = null;
   const btn = (seg, label) => h('button', { type: 'button', role: 'tab', 'data-seg': seg, 'aria-controls': 'vid-' + seg }, label);
-  const nav = h('div.seg.vid-seg', { role: 'tablist', 'aria-label': '動画の種類' }, btn('simple', '簡易版（10秒）'), btn('full', '完全版（22秒）'));
+  const nav = h('div.seg.vid-seg', { role: 'tablist', 'aria-label': '動画の種類' }, btn('simple', '簡易版（10秒）'), btn('full', `完全版（${Math.round(window.MJFull.scene(full).end)}秒）`));
   Object.keys(all).forEach(k => { all[k].el.id = 'vid-' + k; all[k].el.setAttribute('role', 'tabpanel'); });
   const show = k => { const other = k === 'full' ? a : b; other.cancel(); other.pause(); all[k].start(); };
   return { el: h('div', null, nav, a.el, b.el), start() { if (tabs) show(tabs.get()); else tabs = U.Tabs(nav, KEY_KIND, show); }, pause() { a.pause(); b.pause(); }, stop() { a.stop(); b.stop(); } };

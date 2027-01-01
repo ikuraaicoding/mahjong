@@ -194,7 +194,7 @@ function choose(simple, full, more) {
   U.openSheet('show-pick', [
     h('h3', null, '結果発表を見る'),
     h('div.show-picks', null,
-      pick(full, '完全版', '推移のレースから、順位の発表、見どころまで。約20秒', true),
+      pick(full, '完全版', full.settle ? '推移のレース、順位の発表、見どころ、精算まで。約25秒' : '推移のレースから、順位の発表、見どころまで。約20秒', true),
       pick(simple, '簡易版', '順位だけをすばやく。約5秒')),
     h('div.sheet-actions', null, h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
   ]);

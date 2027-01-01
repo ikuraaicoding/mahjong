@@ -700,9 +700,11 @@ test('動画: 音（snd の曲）を読んで、映像の長さに合わせて�
   });
 });
 test('動画: 完全版の曲も、演出より長い', () => {
-  const end = Number(/ END = ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, 'full.js'), 'utf8'))[1]);
-  const a = loadVideo().readAac(new Uint8Array(fs.readFileSync(path.join(ROOT, 'snd', 'full.m4a'))));
-  ok(end > 20 && (a.frames.length * 1024 - a.delay) / a.scale >= end, `${a.frames.length * 1024 / a.scale} / ${end}`);
+  const src = fs.readFileSync(path.join(ROOT, 'full.js'), 'utf8');
+  ['full', 'settle'].forEach(name => {
+    const end = Number(new RegExp(` END = \\{.*${name}: ([\\d.]+)`).exec(src)[1]), a = loadVideo().readAac(new Uint8Array(fs.readFileSync(path.join(ROOT, 'snd', name + '.m4a'))));
+    ok(end > 20 && (a.frames.length * 1024 - a.delay) / a.scale >= end, `${name}: ${a.frames.length * 1024 / a.scale} / ${end}`);
+  });
 });
 test('動画: 見せる順と詰める順がちがうとき、ずれを書く', () => {
   const out = loadVideo().mux({ w: 1080, h: 1920, fps: 30, avcC: [1], frames: [vframe(5, true, 0), vframe(5, false, 2), vframe(5, false, 1)] });

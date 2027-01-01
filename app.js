@@ -423,7 +423,7 @@ async function finishSession() {
   shareFinished(s);   // 参加者に「対局が終わりました」を送る（共有中だけ）
   state.current = newSession(s.names.slice());
   resetInput(); save(); renderPlay(false); refreshKnownNames();
-  if (MJShow.canAuto()) MJShow.final(s, { ok: '精算を見る', onClose: () => openFinished(s) }); else openFinished(s);
+  if (MJShow.canAuto()) MJShow.final(s, { ok: '次へ', onClose: () => openFinished(s) }); else openFinished(s);
 }
 // 終わった対局の結果。そのまま画像で送ったり、精算をコピーしたりできる
 function openFinished(s) {

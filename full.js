@@ -1,7 +1,7 @@
 /* 麻雀精算: 結果発表の完全版（対局とシーズン。画面でも動画でも、同じものを canvas に描く）
- * 大きな見出し → 推移のレース → 最終戦の前 → 順位の発表と1位（簡易版と同じ） → まとめ（推移・順位・見どころ）
+ * 大きな見出し → 推移のレース → 最終戦の前 → 順位の発表と1位（簡易版と同じ） → まとめ（推移・順位・見どころ） → 精算（対局だけ）
  * さいごの1目もりは、1位の発表が終わるまで見せない。
- * 推移と見どころの計算は logic.js の raceOf〜。時刻は曲（snd/full.m4a、BPM125）と合わせてある。
+ * 推移と見どころの計算は logic.js の raceOf〜。時刻は曲（BPM125。シーズンは snd/full.m4a、精算のある対局は snd/settle.m4a）と合わせてある。
  * logic.js / ui.js / sound.js / image.js / show.js / video.js が先に必要。
  */
 (function () {
@@ -13,7 +13,8 @@ const { PAD, IW, OUT, INOUT, IN, lin, rise, line, header, footer, blade, ground,
 const { W, H } = window.MJVideo;
 
 const RACE = 1.92, LAST = 7.68, SHIFT = 7.68;   // 順位の発表は、簡易版の進み方を SHIFT だけうしろへ
-const CHAMP = SHIFT + 4.32, RECAP = CHAMP + 3.84, DONE = RECAP + 1.7, END = 21.5;
+const CHAMP = SHIFT + 4.32, RECAP = CHAMP + 3.84, SETTLE = RECAP + 5.76;
+const END = { full: 21.5, settle: 27.2 };   // 曲の名前ごとの長さ
 const COLORS = U.HEX.concat(['#56c2c9', '#a9c25b', '#9a95f2', '#d98f6a']);
 const SHOW = 5;   // 順位表に出す人数
 const disp = px => `400 ${px}px ${DISP}`, sans = (px, w) => `${w || 700} ${px}px ${SANS}`;
@@ -30,7 +31,10 @@ function withRace(o, race, last) {
   if (o.label === '優勝' && win.length === 1 && race.people.find(p => p.key === win[0].key).ranks[race.n - 1] !== 1) o.label = '逆転優勝';
   return Object.assign(o, { race, before, last });
 }
-function session(s) { return withRace(window.MJShow.sessionOf(s), raceOfSession(s), 'FINAL GAME'); }
+function session(s) {
+  const o = withRace(window.MJShow.sessionOf(s), raceOfSession(s), 'FINAL GAME');
+  return o && Object.assign(o, { settle: calcTransfers(o.rows.slice().sort((a, b) => a.key - b.key).map(r => ({ name: r.name, pt: r.pt }))) });   // 席の順に渡す（ほかの画面の精算と同じ組み合わせにする）
+}
 function season(r, ended) {
   const race = raceOfSeason(r), round = race.unit === '回' ? 'ROUND' : 'GAME';
   return withRace(window.MJShow.seasonOf(r, ended), race, (ended ? 'FINAL ' : 'LATEST ') + round);
@@ -195,27 +199,63 @@ function scene(o) {
     footer(ctx, lin(d / 0.6), 0);
   }
 
+  // 精算: 誰から誰へ、いくら。下に、ひとりずつの受け取り・支払い
+  const pays = o.settle || [], cardH = 268, cardTop = 330;
+  function settleAt(ctx, t) {
+    const d = t - SETTLE; if (d < 0) return;
+    glow(ctx, 0.7 * lin(d / 0.6));
+    header(ctx, 'SETTLEMENT', o.title, 'ポイントの精算', OUT(lin(d / 0.7)), lin(d / 0.4));
+    rise(ctx, pays.length ? `${pays.length}回の受け渡しで精算` : '受け渡しはありません', PAD, 280, 44, sans(44), C.text, OUT(lin((d - 0.1) / 0.7)));
+    const hex = name => (o.rows.find(r => r.name === name) || {}).hex || C.gold;
+    pays.forEach((x, i) => {
+      const e = d - 0.24 - i * 0.24; if (e <= 0) return;
+      const p = OUT(lin(e / 0.7)), q = OUT(lin((e - 0.1) / 0.7)), y = cardTop + i * (cardH + 22), x0 = PAD + 44;
+      ctx.fillStyle = 'rgba(220,183,102,0.1)'; ctx.fillRect(PAD, y, IW * INOUT(lin(e / 0.5)), cardH); ctx.fillStyle = metal(ctx, PAD, 9); ctx.fillRect(PAD, y, 9, cardH);
+      // 名前 → 名前
+      const half = (IW - 88 - 130) / 2, x1 = x0 + half + 130;
+      const who = (name, left, label) => { ctx.fillStyle = hex(name); ctx.globalAlpha = p; ctx.fillRect(left, y + 36, 46 * p, 6); ctx.globalAlpha = 1; rise(ctx, label, left + 62, y + 50, 27, sans(27, 500), C.text2, p); ctx.font = sans(52, 800); const px = Math.max(29, Math.min(52, 52 * half / ctx.measureText(name).width)); ctx.font = sans(px, 800); rise(ctx, fit(ctx, name, half + 2), left, y + 118, px, sans(px, 800), C.text, p); };
+      who(x.from, x0, '渡す人'); who(x.to, x1, 'もらう人');
+      const ax = x0 + half + 18, aw = 84 * INOUT(lin((e - 0.15) / 0.5)), ay = y + 98;
+      if (aw > 4) { ctx.strokeStyle = C.goldHi; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + aw, ay); ctx.moveTo(ax + aw - 20, ay - 18); ctx.lineTo(ax + aw, ay); ctx.lineTo(ax + aw - 20, ay + 18); ctx.stroke(); }
+      const amt = x.pt.toFixed(1); ctx.font = disp(118); const w = ctx.measureText(amt).width;
+      rise(ctx, 'pt', W - PAD - 34, y + 236, 118, disp(50), C.gold, q, 'right'); rise(ctx, amt, W - PAD - 92, y + 236, 118, disp(118), metal(ctx, W - PAD - 92 - w, w), q, 'right');
+    });
+    const rh = 108, top = 1800 - rh * o.rows.length;
+    o.rows.forEach((r, i) => {
+      const e = d - 1.08 - i * 0.1; if (e <= 0) return;
+      const p = OUT(lin(e / 0.7)), y = top + i * rh;
+      line(ctx, PAD, y, IW * INOUT(lin(e / 0.6)), C.line); line(ctx, PAD, y, 70 * p, r.hex || C.gold, 4);
+      ctx.font = sans(41); rise(ctx, fit(ctx, r.name, 420), PAD + 6, y + 70, 41, sans(41), C.text, p);
+      rise(ctx, r.pt > 0 ? 'もらう' : r.pt < 0 ? '渡す' : 'なし', W - PAD - 270, y + 68, 30, sans(30, 500), C.text2, p, 'right');
+      rise(ctx, 'pt', W - PAD, y + 76, 66, disp(30), C.text3, p, 'right'); rise(ctx, fmtPt1(r.pt), W - PAD - 40, y + 76, 66, disp(66), ptColor(r.pt), p, 'right');
+    });
+    footer(ctx, lin(d / 0.6), 0);
+  }
+  const track = o.settle ? 'settle' : 'full', last = o.settle ? SETTLE : RECAP, end = END[track];
+
   function draw(ctx, t) {
     ctx.textBaseline = 'alphabetic';
     ground(ctx);
-    if (t < RECAP) {
+    if (o.settle && t >= SETTLE) settleAt(ctx, t);
+    else if (t < RECAP) {
       base.open(ctx, t); raceAt(ctx, t); lastAt(ctx, t);
       if (t > SHIFT + base.T.list) base.body(ctx, t - SHIFT);
     } else recapAt(ctx, t);
     blade(ctx, t, RECAP - 0.43);
+    if (o.settle) blade(ctx, t, SETTLE - 0.43);
   }
-  return { draw, end: END, done: DONE, champ: CHAMP, track: 'full', chapters: [SHIFT + 1.8, CHAMP, RECAP] };
+  return { draw, end, done: last + (o.settle ? 2.3 : 1.7), champ: CHAMP, track, chapters: [SHIFT + 1.8, CHAMP, RECAP].concat(o.settle ? [SETTLE] : []) };
 }
 
 /* ---------- 画面いっぱいに見せる。タップすると、次の場面へ ---------- */
 function play(o) {
-  const sc = scene(o), snd = window.MJSound, still = window.MJShow.still(), born = Date.now();
+  const sc = scene(o), end = sc.end, DONE = sc.done, snd = window.MJSound, still = window.MJShow.still(), born = Date.now();
   let at = 0, from = 0, raf = 0, done = 0, over = false, frame = null, V = null, size = '';
   const cv = h('canvas.fl-cv', { 'aria-hidden': 'true' }), box = h('div.fl-box', { 'aria-hidden': 'true' });
   const ctx = cv.getContext('2d', { alpha: false });
   const ok = h('button.sw-btn.main', { type: 'button', onclick: () => frame.close() }, o.ok || 'とじる');
   const skip = h('button.fl-skip', { type: 'button', onclick: () => seek(DONE) }, 'さいごまで飛ばす');
-  const say = o.rows.slice(0, SHOW).map(r => `${r.rank}位 ${r.name} ${fmtPt1(r.pt)}ポイント`).concat(o.race.notes.map(x => `${x.ja} ${x.who} ${x.value}`)).join('、');
+  const say = o.rows.slice(0, SHOW).map(r => `${r.rank}位 ${r.name} ${fmtPt1(r.pt)}ポイント`).concat(o.race.notes.map(x => `${x.ja} ${x.who} ${x.value}`), (o.settle || []).map(x => `精算 ${x.from}から${x.to}へ ${x.pt.toFixed(1)}ポイント`)).join('、');
   const root = h('div.show.fl', { class: 'k-' + o.kind, role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': `${o.title}の結果。${say}` },
     cv, box, h('div.fl-bar', null, h('p.fl-hint', null, 'タップで次へ'), skip,
       h('div.sw-acts', null, ok, (o.actions || []).map(a => h('button.sw-btn', { type: 'button', onclick: () => { frame.close(); a.fn(); } }, a.label)))));
@@ -240,11 +280,11 @@ function play(o) {
   const time = () => at + (from ? (performance.now() - from) / 1000 : 0);
   function tick() {
     if (over) return;
-    const t = Math.min(END, time());
+    const t = Math.min(end, time());
     paint(t);
     if (t >= sc.champ && !tick.hit) { tick.hit = true; if (navigator.vibrate) { try { navigator.vibrate([30, 50, 30, 50, 90]); } catch (e) { /* 対応していない端末 */ } } }
     if (t >= DONE && !done) { done = Date.now(); root.classList.add('done'); try { ok.focus({ preventScroll: true }); } catch (e) { /* 動きは同じ */ } }
-    raf = t < END ? requestAnimationFrame(tick) : 0;
+    raf = t < end ? requestAnimationFrame(tick) : 0;
   }
   function seek(t) {
     if (!from || time() >= t) return;
@@ -252,7 +292,7 @@ function play(o) {
     if (!raf) raf = requestAnimationFrame(tick);
   }
   function next() { if (done || Date.now() - born < 350) return; const t = time(), to = sc.chapters.find(c => c > t + 0.05); seek(to === undefined ? DONE : to); }
-  const again = () => { if (!raf && !over) paint(Math.min(END, time())); };
+  const again = () => { if (!raf && !over) paint(Math.min(end, time())); };
   frame = window.MJShow.mount(root, {
     key(e) {
       if (done) { if (e.key === 'Escape') { e.preventDefault(); frame.close(); } return; }
@@ -266,7 +306,7 @@ function play(o) {
   load().then(() => {
     if (over) return;
     from = performance.now(); snd.play(sc.track, sc.champ);
-    if (still) { at = END; snd.stop(); }   // 動きを減らす設定: まとめだけを出す
+    if (still) { at = end; snd.stop(); }   // 動きを減らす設定: さいごの画面だけを出す
     tick();
   });
 }

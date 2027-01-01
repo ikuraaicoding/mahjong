@@ -420,7 +420,7 @@ function onFin(f) {
       h('button.btn', { type: 'button', onclick: () => copySettle(m) }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, done ? 'とじる' : '保存しない'))
   ]);
-  if (MJShow.auto() && document.visibilityState === 'visible') { U.closeSheet(); MJShow.final(m, { ok: '精算を見る', onClose: sheet }); } else sheet();
+  if (MJShow.auto() && document.visibilityState === 'visible') { U.closeSheet(); MJShow.final(m, { ok: '次へ', onClose: sheet }); } else sheet();
 }
 
 /* =====================================================================

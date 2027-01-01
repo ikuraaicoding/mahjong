@@ -34,7 +34,7 @@ function unlock() {
   if (!on() || (unlocked && ctx.state !== 'interrupted')) return;
   const c = context(); if (!c) return;
   c.resume().then(() => { unlocked = true; idle(); }, () => { /* 次にさわったときに、またためす */ });
-  load('game').catch(() => { /* 鳴らすときに、また読む */ }); load('big').catch(() => { /* 同上 */ }); load('full').catch(() => { /* 同上 */ });
+  load('game').catch(() => { /* 鳴らすときに、また読む */ }); load('big').catch(() => { /* 同上 */ }); load('full').catch(() => { /* 同上 */ }); load('settle').catch(() => { /* 同上 */ });
 }
 ['pointerup', 'touchend', 'click', 'keydown'].forEach(t => document.addEventListener(t, unlock, { capture: true, passive: true }));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stop(); });

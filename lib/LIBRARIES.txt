@@ -13,5 +13,5 @@ BC40C8A15196236B2314DB0856F72CA0B49980CD5413B8C852A7349F5FEE0859  jsQR.js
 - display.woff2: Barlow Condensed Bold Italic (SIL OFL 1.1、LICENSE-BarlowCondensed.txt)  https://github.com/jpt/barlow  ← 英数字だけを取り出したもの
 
 音（snd フォルダ）
-- game.m4a / big.m4a / full.m4a: このアプリのために作った曲。打楽器などの音に Sonic Pi のサンプル（CC0 1.0）を使い、和音・旋律・せり上がる音は計算で作ったもの
+- game.m4a / big.m4a / full.m4a / settle.m4a: このアプリのために作った曲。打楽器などの音に Sonic Pi のサンプル（CC0 1.0）を使い、和音・旋律・せり上がる音は計算で作ったもの
   https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples

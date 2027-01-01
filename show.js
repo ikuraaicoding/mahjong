@@ -9,14 +9,16 @@
 const U = window.MJUI;
 const { h, clear, cls, PC, HEX } = U;
 const KEY_AUTO = 'mj_show';   // '0' = 試合・対局のあとに自動では出さない
+const KEY_FULL = 'mj_show_full';   // '0' = 対局の終わりも簡易版
 const MAX_ROWS = 3;           // 1位のほかに出す人数（多いシーズンでも、1画面に収める）
 let cur = null;
 
 function auto() { try { return localStorage.getItem(KEY_AUTO) !== '0'; } catch (e) { return true; } }
+function finalFull() { try { return localStorage.getItem(KEY_FULL) !== '0'; } catch (e) { return true; } }
 // 設定のスイッチ（対局画面の設定と、参加画面の両方にある）
-function bindSwitch(el) {
-  el.checked = auto();
-  el.addEventListener('change', () => { try { localStorage.setItem(KEY_AUTO, el.checked ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ } });
+function bindSwitch(el, full) {
+  el.checked = full ? finalFull() : auto();
+  el.addEventListener('change', () => { try { localStorage.setItem(full ? KEY_FULL : KEY_AUTO, el.checked ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ } });
 }
 const still = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -32,18 +34,42 @@ function timelineOf(kind, n) {
 // 下からせり上がる文字（枠の外は見えない）
 const rise = (sel, ...c) => h(sel + '.sw-m', null, h('span', null, c));
 
+/* 画面いっぱいの枠。うしろの画面を止めて、閉じたら元に戻す（簡易版と完全版で共通）
+   o = { key(e): 押されたキー, onClose }。返り値 { close } */
+function mount(root, o) {
+  if (cur) cur.close();
+  U.hideToast();
+  const back = document.activeElement;
+  let closed = false;
+  // うしろの画面のキー操作（数字で入力がひらくなど）には渡さない
+  const key = e => { e.stopPropagation(); if (e.key !== 'Tab') o.key(e); };
+  function close() {
+    if (closed) return;
+    closed = true; if (cur === me) cur = null;
+    document.removeEventListener('keydown', key, true);
+    document.body.classList.remove('show-open'); U.setModal('show', false);
+    root.classList.add('out'); setTimeout(() => root.remove(), still() ? 0 : 300);
+    if (back && back.isConnected && back !== document.body && !back.closest('input, textarea, #sheet')) { try { back.focus({ preventScroll: true }); } catch (e) { /* 動きは同じ */ } }
+    o.onClose();
+  }
+  const me = cur = { close };
+  document.addEventListener('keydown', key, true);
+  document.body.appendChild(root); document.body.classList.add('show-open'); U.setModal('show', true);
+  try { root.focus({ preventScroll: true }); } catch (e) { /* 同上 */ }
+  return me;
+}
+
 /* o = { kind: 'game' | 'session' | 'season', head: 大きな見出し（英数字）, title, sub, tag: 1位の札（英数字）,
          label: 1位の札の横の文字, rows: [{ rank, name, pt, note, pc, hex（pc と同じ色。canvas 用） }]（順位の順）, ok: ボタンの文字,
          actions: [{ label, fn }], onClose } */
 function play(o) {
-  if (cur) cur.close();
-  U.hideToast();
+  if (o.race) { window.MJFull.play(o); return; }
   const champs = o.rows.filter(r => r.rank === 1), rest = o.rows.filter(r => r.rank !== 1);
   if (!champs.length) { if (o.onClose) o.onClose(); return; }
   const shown = rest.slice(0, MAX_ROWS), more = rest.length - shown.length;
-  const back = document.activeElement, t0 = Date.now(), big = o.kind !== 'game';
+  const t0 = Date.now(), big = o.kind !== 'game';
   const T = timelineOf(o.kind, shown.length), snd = window.MJSound;
-  let timers = [], raf = 0, done = 0, closed = false;
+  let timers = [], raf = 0, done = 0;
   const counts = [];   // 数えながら出す点数 { el, v, from: 始めた時刻 }
 
   const ptEl = (sel, v, colored) => {
@@ -106,21 +132,8 @@ function play(o) {
     if (snd) snd.jump();
     finish();
   }
-  function close() {
-    if (closed) return;
-    closed = true; if (cur && cur.root === root) cur = null;
-    timers.forEach(clearTimeout); cancelAnimationFrame(raf);
-    if (snd) snd.stop();
-    document.removeEventListener('keydown', key, true);
-    document.body.classList.remove('show-open'); U.setModal('show', false);
-    root.classList.add('out'); setTimeout(() => root.remove(), still() ? 0 : 300);
-    if (back && back.isConnected && back !== document.body && !back.closest('input, textarea, #sheet')) { try { back.focus({ preventScroll: true }); } catch (e) { /* 同上 */ } }
-    if (o.onClose) o.onClose();
-  }
-  // うしろの画面のキー操作（数字で入力がひらくなど）には渡さない
+  const close = () => frame.close();
   function key(e) {
-    e.stopPropagation();
-    if (e.key === 'Tab') return;
     if (!done) { e.preventDefault(); if (!e.repeat && Date.now() - t0 > 350) skip(); return; }
     if (e.key === 'Escape') { e.preventDefault(); close(); }
   }
@@ -129,11 +142,11 @@ function play(o) {
     if (!done) { if (Date.now() - t0 > 350) skip(); return; }      // 「記録する」の二度押しでは飛ばさない
     if (o.kind === 'game' && Date.now() - done > 450) close();     // 毎試合出るので、どこをタップしても閉じる
   });
-  document.addEventListener('keydown', key, true);
-
-  cur = { root, close };
-  document.body.appendChild(root); document.body.classList.add('show-open'); U.setModal('show', true);
-  try { root.focus({ preventScroll: true }); } catch (e) { /* 同上 */ }
+  const frame = mount(root, { key, onClose() {
+    timers.forEach(clearTimeout); cancelAnimationFrame(raf);
+    if (snd) snd.stop();
+    if (o.onClose) o.onClose();
+  } });
   if (snd) snd.play(T.track, T.champ);
   if (still()) { skip(); return; }
   const at = (sec, fn) => timers.push(setTimeout(fn, sec * 1000 + 20));
@@ -161,21 +174,35 @@ function sessionOf(s) {
   const totals = sessionTotals(s);
   return {
     kind: 'session', head: 'FINAL RESULT', title: s.title || '対局', sub: `全${s.games.length}試合`, tag: 'WINNER', label: '優勝',
-    rows: byRank(sessionSummary(s).map((p, i) => ({ rank: rankOf(totals, i), name: p.name, pt: p.total, pc: PC[i], hex: HEX[i], note: `トップ ${p.rankCounts[0]}回 ・ 平均 ${p.avgRank.toFixed(2)}位` })))
+    rows: byRank(sessionSummary(s).map((p, i) => ({ key: String(i), rank: rankOf(totals, i), name: p.name, pt: p.total, pc: PC[i], hex: HEX[i], note: `トップ ${p.rankCounts[0]}回 ・ 平均 ${p.avgRank.toFixed(2)}位` })))
   };
 }
 // r = seasonResult の結果
 function seasonOf(r, ended) {
   return {
     kind: 'season', head: ended ? 'SEASON RESULT' : 'SEASON RANKING', title: r.season.name, sub: `${ended ? '最終結果' : '途中経過'} ・ ${r.games}試合`, tag: ended ? 'CHAMPION' : 'LEADER', label: ended ? '優勝' : '首位',
-    rows: byRank(r.stats.map(x => ({ rank: x.rank, name: x.name, pt: x.total, note: `${x.games}試合 ・ ${x.rank === 1 ? `トップ ${x.rankCounts[0]}回 ・ ` : ''}平均 ${x.avgRank.toFixed(2)}位` })))
+    rows: byRank(r.stats.map(x => ({ key: x.key, rank: x.rank, name: x.name, pt: x.total, note: `${x.games}試合 ・ ${x.rank === 1 ? `トップ ${x.rankCounts[0]}回 ・ ` : ''}平均 ${x.avgRank.toFixed(2)}位` })))
   };
 }
 const game = (g, no, names, more) => play(Object.assign(gameOf(g, no, names), more));
-const session = (s, more) => play(Object.assign(sessionOf(s), more));
-const season = (r, ended, more) => play(Object.assign(seasonOf(r, ended), more));
+const final = (s, more) => play(Object.assign((finalFull() && window.MJFull.session(s)) || sessionOf(s), more));   // 対局が終わったとき
+// 見直すとき: 簡易版と完全版を選ぶ。推移のない結果（1試合だけ）は、そのまま簡易版
+function choose(simple, full, more) {
+  const go = o => { U.closeSheet(); play(Object.assign(o, more)); };
+  if (!full) { play(Object.assign(simple, more)); return; }
+  const pick = (o, name, note, main) => h('button.show-pick', { type: 'button', class: main ? 'on' : null, onclick: () => go(o) }, h('b', null, name), h('small', null, note));
+  U.openSheet('show-pick', [
+    h('h3', null, '結果発表を見る'),
+    h('div.show-picks', null,
+      pick(full, '完全版', '推移のレースから、順位の発表、見どころまで。約20秒', true),
+      pick(simple, '簡易版', '順位だけをすばやく。約5秒')),
+    h('div.sheet-actions', null, h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
+  ]);
+}
+const session = (s, more) => choose(sessionOf(s), window.MJFull.session(s), more);
+const season = (r, ended, more) => choose(seasonOf(r, ended), window.MJFull.season(r, ended), more);
 // 試合のあとに自動で出してよいか（ほかの画面をひらいている・見ていないときは、じゃましない）
 function canAuto() { return auto() && !cur && !U.sheetKind() && document.visibilityState === 'visible'; }
 
-window.MJShow = { play, game, session, season, gameOf, sessionOf, seasonOf, timelineOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };
+window.MJShow = { play, mount, still, game, session, season, final, gameOf, sessionOf, seasonOf, timelineOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };
 })();

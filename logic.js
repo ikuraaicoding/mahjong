@@ -555,6 +555,93 @@ function buildSeasonText(r, ended) {
     .concat(r.stats.map(x => `${x.rank}位 ${x.name}  ${fmtPt1(x.total)}pt（${x.games}試合・平均${x.avgRank.toFixed(2)}位）`)).join('\n');
 }
 
+/* ---------- 推移の発表（完全版の結果発表と動画）に使う形 ----------
+   games: 古い順の試合 [{ label, rows: [{ key, name, pt, rank, score }] }]
+   steps: 推移の1目もり = 試合のまとまり（1試合ずつ、または対局ごと） / unit: 目もりの呼び名
+   返り値 { unit, n, games: 試合数, labels, people: [{ key, name, vals, ranks, tops, last, played }], swaps: 首位が替わった回数, swapAt: さいごに替わった目もり, notes }
+     vals[k] / ranks[k] = k 目もりまでの累計と順位（まだ出ていない人は null。k=0 は始まる前） */
+function raceOf(games, steps, unit) {
+  const people = [], at = new Map();
+  games.forEach(g => g.rows.forEach(r => {
+    if (at.has(r.key)) return;
+    at.set(r.key, people.length); people.push({ key: r.key, name: r.name, vals: [], ranks: [], tops: 0, last: 0, played: [] });
+  }));
+  games.forEach(g => g.rows.forEach(r => {
+    const p = people[at.get(r.key)];
+    p.played.push({ label: g.label, pt: r.pt, rank: r.rank, score: r.score });
+    if (r.rank === 1) p.tops++;
+    if (r.rank === 4) p.last++;
+  }));
+  const sums = people.map(() => 0), seen = people.map(() => false), first = new Set(steps.length ? steps[0].flatMap(g => g.rows.map(r => r.key)) : []);
+  people.forEach(p => { p.vals.push(first.has(p.key) ? 0 : null); p.ranks.push(null); });
+  steps.forEach(st => {
+    st.forEach(g => g.rows.forEach(r => { const i = at.get(r.key); sums[i] = round1(sums[i] + r.pt); seen[i] = true; }));
+    const live = sums.filter((_, i) => seen[i]);
+    people.forEach((p, i) => { p.vals.push(seen[i] ? sums[i] : null); p.ranks.push(seen[i] ? 1 + live.filter(v => toTenths(v) > toTenths(sums[i])).length : null); });
+  });
+  // 首位の入れ替わり。同点で並んだだけのときは数えず、別の人がひとりで首位に立ったときに数える
+  const n = steps.length;
+  let swaps = 0, swapAt = 0, leader = -1;
+  for (let k = 1; k <= n; k++) {
+    const top = people.map((p, i) => (p.ranks[k] === 1 ? i : -1)).filter(i => i >= 0);
+    if (top.length !== 1 || top[0] === leader) continue;
+    if (leader >= 0) { swaps++; swapAt = k; }
+    leader = top[0];
+  }
+  const race = { unit, n, games: games.length, labels: steps.map(st => st[0].label), people, swaps, swapAt, notes: [] };
+  race.notes = raceNotes(race);
+  return race;
+}
+function raceOfSession(s) {
+  const games = s.games.map((g, k) => ({ label: `第${k + 1}試合`, rows: [0, 1, 2, 3].map(i => ({ key: String(i), name: displayName(s.names[i], i), pt: g.pts[i], rank: g.ranks[i], score: g.scores ? g.scores[i] : null })) }));
+  const race = raceOf(games, games.map(g => [g]), '試合');
+  race.labels = games.map(g => 'トップ ' + g.rows.filter(r => r.rank === 1).map(r => r.name).join('・'));
+  return race;
+}
+// r = seasonResult の結果。試合が多いときは、対局ごとにまとめる
+function raceOfSeason(r) {
+  const names = new Map(r.stats.map(x => [x.key, x.name]));
+  const rounds = chronological(r.sessions).map(s => {
+    const t = sessionTime(s), d = isNum(t) ? new Date(t) : null, day = d ? `${d.getMonth() + 1}/${d.getDate()} ` : '';
+    return s.games.map((g, k) => ({ label: `${day}第${k + 1}試合`, day: day.trim(), rows: [0, 1, 2, 3].map(i => { const key = nameKey(displayName(s.names[i], i)); return { key, name: names.get(key) || displayName(s.names[i], i), pt: g.pts[i], rank: g.ranks[i], score: g.scores ? g.scores[i] : null }; }) }));
+  });
+  const games = rounds.flat(), byRound = games.length > 16 && rounds.length > 2;
+  const race = raceOf(games, byRound ? rounds : games.map(g => [g]), byRound ? '回' : '試合');
+  if (byRound) race.labels = rounds.map(x => x[0].day);
+  return race;
+}
+// 見どころ（多くて3つ）。{ en, ja, who: 名前か空, i: 誰か（people の番号。なければ -1）, value, note }
+function raceNotes(race) {
+  const { people, n, unit } = race, out = [], end = people.map(p => p.ranks[n]);
+  const step = k => (unit === '回' ? `${k}回目の対局` : `第${k}試合`);
+  const add = (en, ja, i, value, note) => out.push({ en, ja, i, who: i >= 0 ? people[i].name : '', value, note });
+  const only = list => { const m = Math.max(...list), w = list.map((v, i) => (v === m ? i : -1)).filter(i => i >= 0); return { m, i: w.length === 1 ? w[0] : -1 }; };
+  if (!people.length || !n) return out;
+  let best = null;
+  people.forEach((p, i) => p.played.forEach(g => { if (!best || g.pt > best.g.pt) best = { i, g }; }));
+  add('BEST GAME', '最高の1試合', best.i, fmtPt1(best.g.pt), best.g.label + (best.g.score !== null ? ` ・ ${fmtScore(best.g.score)}点` : ''));
+  // いちばん下がったところから、どれだけ上げたか
+  let come = null;
+  people.forEach((p, i) => {
+    for (let k = 1; k < n; k++) {
+      if (p.ranks[k] === null) continue;
+      const up = p.ranks[k] - end[i];
+      if (up >= 2 && (!come || up > come.up || (up === come.up && end[i] < end[come.i]))) come = { i, k, up };
+    }
+  });
+  if (come) add('COMEBACK', end[come.i] === 1 ? '大逆転' : '巻き返し', come.i, `${people[come.i].ranks[come.k]}位 → ${end[come.i]}位`, `${step(come.k)}のあとは ${fmtPt1(people[come.i].vals[come.k])}pt`);
+  const win = end.filter(x => x === 1).length === 1 ? end.indexOf(1) : -1;
+  if (win >= 0 && n >= 3 && people[win].ranks.slice(1).every(x => x === 1)) add('WIRE TO WIRE', '独走', win, 'ずっと1位', 'いちども首位をゆずらず');
+  if (race.swaps >= 2) add('LEAD CHANGE', '首位の入れ替わり', -1, `${race.swaps}回`, race.swapAt === n ? '最後の最後で決まった' : `最後に替わったのは${step(race.swapAt)}`);
+  const runs = only(people.map(p => { let m = 0, c = 0; p.played.forEach(g => { c = g.rank === 1 ? c + 1 : 0; m = Math.max(m, c); }); return m; }));
+  if (runs.i >= 0 && runs.m >= 2) add('STREAK', '連続トップ', runs.i, `${runs.m}連勝`, '');
+  const most = only(people.map(p => p.tops));
+  if (most.i >= 0 && most.m >= 2) add('MOST WINS', 'トップ最多', most.i, `${most.m}回`, `${people[most.i].played.length}試合のうち`);
+  const safe = people.map((p, i) => (p.played.length >= 4 && p.last === 0 ? i : -1)).filter(i => i >= 0);
+  if (safe.length === 1) add('NO LAST', '4着なし', safe[0], '0回', `${people[safe[0]].played.length}試合で4着が一度もない`);
+  return out.slice(0, 3);
+}
+
 /* ---------- ひとりの成績のくわしい内容 ----------
    key: nameKey。対局を古い順にたどって、試合ごとの結果・推移・相手ごとの対戦成績を出す */
 function playerDetail(sessions, key) {

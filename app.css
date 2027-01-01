@@ -1146,6 +1146,24 @@ body.show-open { overflow: hidden; }
 .show.skip *, .show.skip *::before { transition: none !important; }
 .sn-show { margin-bottom: 10px; }
 
+/* ----- 完全版（full.js）: 絵は canvas。下に、飛ばすボタンと、終わったあとのボタン ----- */
+.show.fl { overflow: hidden; }
+.show.fl::before { height: 5px; }
+.fl-cv { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fl-box { position: absolute; left: 0; right: 0; top: var(--top); bottom: calc(74px + env(safe-area-inset-bottom)); }
+.fl-bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; max-width: 480px; min-height: 70px; margin: 0 auto; padding: 0 24px calc(12px + env(safe-area-inset-bottom)); }
+.fl-hint { font-size: 12.5px; color: var(--text-2); }
+.fl-skip { min-height: 44px; padding: 0 2px 0 14px; font-size: 12.5px; font-weight: 700; color: #cfcabf; text-decoration: underline; text-underline-offset: 4px; }
+.fl-bar .sw-acts { position: absolute; left: 24px; right: 24px; bottom: calc(12px + env(safe-area-inset-bottom)); padding: 0; }
+.show.fl.done .fl-hint, .show.fl.done .fl-skip { visibility: hidden; }
+.show-picks { display: grid; gap: 10px; margin-bottom: 14px; }
+.show-pick { display: grid; gap: 3px; padding: 16px 18px; border-radius: 16px; border: 1px solid var(--border-2); background: var(--surface-2); text-align: left; }
+.show-pick b { font-size: 17px; }
+.show-pick small { font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.show-pick.on { border-color: rgba(220,183,102,.55); background: linear-gradient(100deg, rgba(220,183,102,.2), rgba(220,183,102,.05)); }
+.show-pick.on b { color: var(--gold-hi); }
+.vid-seg button { height: 34px; font-size: 13px; letter-spacing: 0; }
+
 @media (max-height: 680px) {
   .sw-champ { padding: 14px 0 12px; }
   .sw-row { min-height: 54px; }

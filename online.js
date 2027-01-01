@@ -364,7 +364,7 @@ function setAutoSave(on) {
   try { localStorage.setItem(KEY_AUTO, on ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ }
   $('auto-save').checked = on;
 }
-MJShow.bindSwitch($('show-auto'));
+MJShow.bindSwitch($('show-auto')); MJShow.bindSwitch($('show-full'), true);
 MJSound.guest(); MJSound.bindSwitch($('show-sound'));
 $('auto-save').checked = autoSave();
 $('auto-save').addEventListener('change', e => setAutoSave(e.target.checked));
@@ -420,7 +420,7 @@ function onFin(f) {
       h('button.btn', { type: 'button', onclick: () => copySettle(m) }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, done ? 'とじる' : '保存しない'))
   ]);
-  if (MJShow.auto() && document.visibilityState === 'visible') { U.closeSheet(); MJShow.session(m, { ok: '精算を見る', onClose: sheet }); } else sheet();
+  if (MJShow.auto() && document.visibilityState === 'visible') { U.closeSheet(); MJShow.final(m, { ok: '精算を見る', onClose: sheet }); } else sheet();
 }
 
 /* =====================================================================

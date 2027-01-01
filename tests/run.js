@@ -613,6 +613,43 @@ test('自分から払うもの: 点棒を渡す・チョンボだけ', () => {
   eq(L1.riichi, [0, 3]);   // 受け渡しのあとも、リーチはそのまま
 });
 
+/* ---------- 推移（完全版の結果発表） ---------- */
+const raceGame = pts => ({ scores: null, pts, ranks: L.gameRanks(pts) });
+const raceSession = (names, t, list) => ({ id: 'r' + t, title: '', names, startedAt: t, endedAt: t, dateText: '', games: list.map(raceGame) });
+test('推移: 1試合ずつの累計・順位・首位の入れ替わり', () => {
+  const s = raceSession(['A', 'B', 'C', 'D'], 1, [[10, 30, -10, -30], [50, 10, -20, -40], [-40, 30, 40, -30]]), r = L.raceOfSession(s);
+  eq([r.n, r.games, r.unit], [3, 3, '試合']);
+  eq(r.people[0].vals, [0, 10, 60, 20]); eq(r.people[0].ranks, [null, 2, 1, 2]);
+  eq(r.people.map(p => p.vals[3]), L.sessionTotals(s));
+  eq([r.swaps, r.swapAt], [2, 3]);
+  eq(r.people.map(p => p.tops), [1, 1, 1, 0]);
+  eq(r.labels, ['トップ B', 'トップ A', 'トップ C']);
+  const best = r.notes[0]; eq([best.en, best.who, best.value, best.note], ['BEST GAME', 'A', '+50.0', '第2試合']);
+  eq([r.notes[1].en, r.notes[1].note], ['LEAD CHANGE', '最後の最後で決まった']);
+  eq(L.raceNotes(L.raceOfSession(raceSession(['A', 'B', 'C', 'D'], 1, []))), []);
+});
+test('推移: 同点で並んだだけでは、首位の入れ替わりに数えない', () => {
+  const r = L.raceOfSession(raceSession(['A', 'B', 'C', 'D'], 1, [[20, 10, -10, -20], [0, 10, 0, -10], [20, 10, -10, -20]]));
+  eq(r.people.slice(0, 2).map(p => p.ranks[2]), [1, 1]);
+  eq(r.swaps, 0);
+});
+test('推移: 大逆転と独走', () => {
+  const up = L.raceOfSession(raceSession(['A', 'B', 'C', 'D'], 1, [[-30, 30, 10, -10], [60, -40, -10, -10]])).notes;
+  const c = up.find(x => x.en === 'COMEBACK'); eq([c.ja, c.who, c.value, c.note], ['大逆転', 'A', '4位 → 1位', '第1試合のあとは -30.0pt']);
+  const lead = L.raceOfSession(raceSession(['A', 'B', 'C', 'D'], 1, [[30, 10, -10, -30], [30, 10, -10, -30], [30, 10, -10, -30]])).notes;
+  eq(lead.map(x => x.en), ['BEST GAME', 'WIRE TO WIRE', 'STREAK']);
+});
+test('推移: シーズンは途中から出た人と、試合が多いときのまとめ方。さいごは成績と同じ', () => {
+  const g = [30, 10, -10, -30], day = 86400000, t0 = new Date(2027, 0, 5, 12).getTime(), season = { id: 'y2027', name: '2027年', members: null, from: '2027-01-01', to: '2027-12-31' };
+  const few = L.raceOfSeason(L.seasonResult([raceSession(['E', 'A', 'B', 'C'], t0 + day, [g]), raceSession(['A', 'B', 'C', 'D'], t0, [g, g])], season));
+  eq([few.unit, few.n, few.labels[0], few.labels[2]], ['試合', 3, '1/5 第1試合', '1/6 第1試合']);
+  eq(few.people.find(p => p.name === 'E').vals, [null, null, null, 30]);
+  const list = [0, 1, 2].map(k => raceSession(k % 2 ? ['D', 'A', 'B', 'C'] : ['A', 'B', 'C', 'D'], t0 + k * day, Array.from({ length: 6 }, () => g)));
+  const res = L.seasonResult(list, season), many = L.raceOfSeason(res);
+  eq([many.unit, many.n, many.games, many.labels], ['回', 3, 18, ['1/5', '1/6', '1/7']]);
+  res.stats.forEach(x => { const p = many.people.find(q => q.key === x.key); eq([p.vals[3], p.ranks[3], p.tops], [x.total, x.rank, x.rankCounts[0]]); });
+});
+
 /* ---------- 動画（video.js の MP4） ---------- */
 function loadVideo() {
   const win = { MJUI: {}, MJImage: { kit: {} } };
@@ -661,6 +698,11 @@ test('動画: 音（snd の曲）を読んで、映像の長さに合わせて�
     eq(b.stco.u32(2), b.mdat.at + 30 * 10);   // 1秒分の映像（30コマ）のうしろに、1秒分の音
     eq(Array.from(out.slice(b.stco.u32(2), b.stco.u32(2) + 20)), Array.from(a.frames[0].slice(0, 20)));
   });
+});
+test('動画: 完全版の曲も、演出より長い', () => {
+  const end = Number(/ END = ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, 'full.js'), 'utf8'))[1]);
+  const a = loadVideo().readAac(new Uint8Array(fs.readFileSync(path.join(ROOT, 'snd', 'full.m4a'))));
+  ok(end > 20 && (a.frames.length * 1024 - a.delay) / a.scale >= end, `${a.frames.length * 1024 / a.scale} / ${end}`);
 });
 test('動画: 見せる順と詰める順がちがうとき、ずれを書く', () => {
   const out = loadVideo().mux({ w: 1080, h: 1920, fps: 30, avcC: [1], frames: [vframe(5, true, 0), vframe(5, false, 2), vframe(5, false, 1)] });

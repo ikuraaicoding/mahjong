@@ -532,6 +532,7 @@ function Tabs(nav, key, onChange) {
 ===================================================================== */
 const SEAT_RULE_HAKU = '東・南・西・北・白の5枚から1枚ずつ。白をひいた人のいる場所が卓の東になり、白の人は余った風をもらいます（白が余ったら、東の人のいる場所が卓の東）。';
 const SEAT_RULE_PLAIN = '東・南・西・北の4枚から1枚ずつ。ひいた風がその人の席です。';
+const SEAT_TILES = { 東: 'ton', 南: 'nan', 西: 'sha', 北: 'pei', 白: 'haku' };   // img/tile-<名前>.webp
 function SeatUI(o) {
   let view = null, shown = null;
   const turnOf = v => v.owner.filter(p => p >= 0).length;
@@ -541,6 +542,7 @@ function SeatUI(o) {
 
   function open() {
     const v = view; if (!v) return;
+    Object.keys(SEAT_TILES).forEach(w => { new Image().src = 'img/tile-' + SEAT_TILES[w] + '.webp'; });   // めくったときに、すぐ出るように
     const n = v.w.length, tiles = h('div.sk-tiles.n' + n, { id: 'sk-tiles' });
     for (let k = 0; k < n; k++) {
       tiles.appendChild(h('button.sk-tile', { type: 'button', id: 'sk-tile-' + k, 'aria-label': (k + 1) + '枚目の牌', onclick: () => tap(k) },
@@ -566,8 +568,7 @@ function SeatUI(o) {
     const v = view, tile = $('sk-tile-' + k);
     if (!v || !tile || tile.classList.contains('open')) return;
     const w = v.w[k], face = tile.querySelector('.sk-face');
-    face.textContent = w === SEAT_HAKU ? '' : w;
-    face.classList.toggle('ton', w === '東'); face.classList.toggle('haku', w === SEAT_HAKU);
+    face.classList.add('tile-' + SEAT_TILES[w]);
     const who = tile.querySelector('.sk-who');
     who.textContent = label;
     if (pc) who.style.setProperty('--pc', pc); else who.classList.add('left');
@@ -610,7 +611,7 @@ function SeatUI(o) {
     const table = h('div.sk-table');
     if (v.haku) table.appendChild(h('div.sk-center', null, h('div', null, '手前が卓の東', h('br'), '（', h('b', null, names[r.ref]), ' さんの', h('br'), 'いまの場所）')));
     r.order.forEach((p, k) => table.appendChild(h('div.sk-seat.sk-s' + k, { class: k === 0 ? 'oya' : null, style: { '--pc': PC[p], 'animation-delay': (k * 0.12) + 's' } },
-      h('i', null, SEAT_WINDS[k]), h('span', null, names[p]), k === 0 ? h('small', null, '起家') : null)));
+      h('i', { class: 'tile-' + SEAT_TILES[SEAT_WINDS[k]] }, SEAT_WINDS[k]), h('span', null, names[p]), k === 0 ? h('small', null, '起家') : null)));
     const note = !v.haku ? null : (r.haku >= 0
       ? ['白をひいた ', h('b', null, names[r.haku]), ' さんがいま座っている場所が、卓の「東」です。' + names[r.haku] + ' さんは余った「' + r.left + '」の席に移ります。']
       : ['白が余ったので、東をひいた ', h('b', null, names[r.ref]), ' さんのいる場所が、卓の「東」です。']);
@@ -636,7 +637,7 @@ function SeatUI(o) {
 window.MJUI = {
   h, add, clear, cls, PC, HEX, buzz,
   toast, hideToast, banner, hideBanner, bannerMsg,
-  openSheet, refillSheet, closeSheet, sheetKind, ask,
+  setModal, openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
   Board, chart, settle, gameLog, gameTable, standings,
   EntrySheet, entryLabel, entryKey, keyFromEvent, Tabs, SeatUI

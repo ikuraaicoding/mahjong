@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>麻雀精算</title>
 <link rel="manifest" href="manifest.json">
@@ -22,7 +22,7 @@
 <section id="screen-play" class="screen active" aria-label="対局">
   <header class="topbar">
     <div class="brand">
-      <div class="mark" aria-hidden="true">麻</div>
+      <div class="mark" aria-hidden="true"></div>
       <div class="brand-text">
         <div class="brand-title">麻雀精算</div>
         <button type="button" class="brand-sub" id="play-sub" data-act="openRule" aria-label="ルールを変える"></button>
@@ -37,7 +37,7 @@
     </div>
   </header>
 
-  <div class="card tight">
+  <div class="card tight felt">
     <div class="board" id="board" role="group" aria-label="総合順位"></div>
     <div class="board-hint" id="board-hint" hidden><span>まずはメンバーの名前を入れましょう。名前ごとに成績が残ります。</span><button type="button" class="pill on" data-act="openMembers">名前を入れる</button></div>
   </div>
@@ -120,6 +120,8 @@
 <!-- ===== 設定 ===== -->
 <section id="screen-settings" class="screen" aria-label="設定">
   <div class="page-head"><h1 class="page-title">設定</h1></div>
+
+  <div class="checks"><label class="check"><span>結果発表の演出を自動で出す</span><input type="checkbox" id="show-auto"></label></div>
 
   <details class="card sec" id="sec-members">
     <summary><h2>メンバー</h2><span class="sec-now" id="now-members"></span></summary>
@@ -212,6 +214,8 @@
 <script src="ui.js"></script>
 <script src="tenbou.js"></script>
 <script src="image.js"></script>
+<script src="show.js"></script>
+<script src="video.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

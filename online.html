@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' wss://broker.emqx.io:8084 wss://broker.hivemq.com:8884; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>麻雀精算 卓に参加</title>
 <link rel="manifest" href="manifest.json">
@@ -22,7 +22,7 @@
 <section id="s-menu" class="screen active" aria-label="卓に参加">
   <header class="topbar">
     <div class="brand">
-      <div class="mark" aria-hidden="true">麻</div>
+      <div class="mark" aria-hidden="true"></div>
       <div class="brand-text"><div class="brand-title">卓に参加する</div><div class="brand-sub">ホストの卓が、このスマホに映ります</div></div>
     </div>
   </header>
@@ -92,7 +92,7 @@
 <section id="s-table" class="screen" aria-label="ホストの卓">
   <header class="topbar">
     <div class="brand">
-      <div class="mark" aria-hidden="true">麻</div>
+      <div class="mark" aria-hidden="true"></div>
       <div class="brand-text"><div class="brand-title" id="t-title">ホストの卓</div><div class="brand-sub" id="t-sub"></div></div>
     </div>
     <div class="top-actions">
@@ -108,7 +108,7 @@
   </div>
 
   <div id="t-rest">
-  <div class="card tight"><div class="board" id="board" role="group" aria-label="総合順位"></div></div>
+  <div class="card tight felt"><div class="board" id="board" role="group" aria-label="総合順位"></div></div>
 
   <!-- ホストに入力を許可された人だけ。持ち点は、下から出るシートで入れる -->
   <button type="button" class="btn primary open-entry" id="open-entry" hidden>第1試合を入力する</button>
@@ -130,7 +130,7 @@
     <div id="pane-log" role="tabpanel" hidden></div>
   </div>
 
-  <div class="checks"><label class="check"><span>終わったら自動で自分の履歴に保存</span><input type="checkbox" id="auto-save"></label></div>
+  <div class="checks"><label class="check"><span>終わったら自動で自分の履歴に保存</span><input type="checkbox" id="auto-save"></label><label class="check"><span>結果発表の演出を自動で出す</span><input type="checkbox" id="show-auto"></label></div>
   <p class="hint" id="viewer-note">点数はホストが入力します。許可されると、入力のボタンが出ます。</p>
   </div>
 </section>
@@ -149,6 +149,8 @@
 <script src="ui.js"></script>
 <script src="tenbou.js"></script>
 <script src="image.js"></script>
+<script src="show.js"></script>
+<script src="video.js"></script>
 <script src="online.js"></script>
 </body>
 </html>

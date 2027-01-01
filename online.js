@@ -28,6 +28,7 @@ let netState = { up: 0, total: 2 }, lastModel = null, touchT = null;
 let offline = false;   // ホストとつながっていないが、最後に受け取った記録を見ている
 let myName = '', mySeat = null;
 let input = { vals: ['', '', '', ''], active: 0, editingId: null, op: null }, sending = false, sendTimer = null;
+let liveEndAt = 0;   // 点棒モードの半荘が終わった時刻（結果はその画面で出るので、結果発表は出さない）
 let live = null, lastLive = { e: null, n: -1 }, liveKey = '', liveSeen = false;   // ホストの点棒モード（していなければ null）
 const liveOps = new Map();                                       // 送って、まだ返事のない入力（op → { timer, x }）
 const finSeen = new Set();
@@ -100,7 +101,7 @@ function renderPanes() {
     const entries = settlementEntries(model), n = calcTransfers(entries).length;
     ps.appendChild(h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''),
       h('span.pane-acts', null,
-        h('button.pill', { type: 'button', onclick: () => shareImage(model) }, '画像'),
+        h('button.pill', { type: 'button', onclick: () => shareImage(model) }, '画像・動画'),
         h('button.pill', { type: 'button', onclick: () => copySettle(model) }, 'コピー'))));
     ps.appendChild(U.settle(entries));
   }
@@ -252,6 +253,7 @@ function onLive(o) {
   const key = JSON.stringify(L);
   if (key === liveKey) return;
   const was = live, seen = liveSeen;
+  if (was && !L) liveEndAt = Date.now();
   live = L; liveKey = key; liveSeen = true;
   renderLive(!!(was && L && was.id === L.id));
   renderEntry();
@@ -362,6 +364,7 @@ function setAutoSave(on) {
   try { localStorage.setItem(KEY_AUTO, on ? '1' : '0'); } catch (e) { /* 覚えられなくても動く */ }
   $('auto-save').checked = on;
 }
+MJShow.bindSwitch($('show-auto'));
 $('auto-save').checked = autoSave();
 $('auto-save').addEventListener('change', e => setAutoSave(e.target.checked));
 function saveToHistory(m, title) {
@@ -402,7 +405,7 @@ function onFin(f) {
   const chk = h('input', { type: 'checkbox' }); chk.checked = autoSave();
   chk.addEventListener('change', () => setAutoSave(chk.checked));
   const done = saved && saved.ok;
-  U.openSheet('fin', [
+  const sheet = () => U.openSheet('fin', [
     h('h3', null, '対局が終わりました'),
     h('p.sheet-text', null, `「${m.title || '無題の対局'}」 ・ ${m.games.length}試合`),
     U.standings(names, totals),
@@ -412,10 +415,11 @@ function onFin(f) {
     h('label.check', null, h('span', null, '終わったら自動で自分の履歴に保存'), chk),
     h('div.sheet-actions', null,
       done ? null : h('button.btn.primary', { type: 'button', onclick: () => { const r = saveToHistory(m, m.title || todayTitle()); toast(savedMsg(r), 3600); if (r.ok) U.closeSheet(); } }, '自分の履歴に保存'),
-      h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像で送る'),
+      h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像・動画で送る'),
       h('button.btn', { type: 'button', onclick: () => copySettle(m) }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, done ? 'とじる' : '保存しない'))
   ]);
+  if (MJShow.auto() && document.visibilityState === 'visible') { U.closeSheet(); MJShow.session(m, { ok: '精算を見る', onClose: sheet }); } else sheet();
 }
 
 /* =====================================================================
@@ -428,10 +432,15 @@ function onMsg(o) {
     const p = parseSnap(o);
     if (!p || !acceptSnap(lastSnap, p.e, p.n)) return;
     lastSnap = { e: p.e, n: p.n };
-    const before = sessionTotals(model).join(','), was = synced;
+    const before = sessionTotals(model).join(','), was = synced, old = model;
     model = p.model; synced = true;
     if (model.games.length) { lastModel = model; cacheSnap(o); }
-    renderAll(was && before !== sessionTotals(model).join(','));
+    // 1試合ふえたとき: 結果発表を出して、閉じたら総合順位が入れ替わるのを見せる
+    const n = model.games.length, anim = was && before !== sessionTotals(model).join(',');
+    if (was && inTable && !rejoining && !live && Date.now() - liveEndAt > 15000 && n === old.games.length + 1 && isContinuation(old, model, true) && MJShow.canAuto()) {
+      renderHeader(); renderLive(false); renderEntry(); renderPanes();
+      MJShow.game(model.games[n - 1], n, names4(), { ok: '総合順位へ', onClose: () => renderBoard(true) });
+    } else renderAll(anim);
   } else if (o.t === 'live') {
     onLive(o);
   } else if (o.t === 'tbend') {

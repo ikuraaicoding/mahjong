@@ -259,6 +259,7 @@ function recordGame() {
   if (!d.complete) return;
   const pts = d.result.players.map(p => p.pt), ranks = d.result.players.map(p => p.rank);
   const typed = { vals: input.vals.slice(), active: input.active };
+  let added = null;   // 新しい試合なら、結果発表のあとにすること
   if (input.editingId) {
     const id = input.editingId, g = state.current.games.find(x => x.id === id);
     if (!g) { resetInput(); saveInput(); entry.close(); renderEntry(); return; }
@@ -272,19 +273,26 @@ function recordGame() {
   } else {
     const id = newId();
     state.current.games.push({ id, at: Date.now(), scores: d.scores.slice(), pts, ranks, rule: cloneRule(rule) });
-    offerUndo(`第${state.current.games.length}試合を記録しました`, () => {
+    const undo = () => offerUndo(`第${state.current.games.length}試合を記録しました`, () => {
       const k = state.current.games.findIndex(y => y.id === id); if (k < 0) return;
       state.current.games.splice(k, 1);
       input = { vals: typed.vals, active: typed.active, editingId: null };   // 打った点数を戻すので、直してすぐ記録し直せる
       save(); renderPlay(true); toast('記録を取り消しました');
       if (ui.screen === 'play' && !U.sheetKind()) openEntry();
     });
+    added = () => { undo(); renderBoard(true); };
   }
-  const added = !input.editingId;
   resetInput(); save(); refreshKnownNames(); U.buzz();
   entry.close();   // シートを閉じて、順位が入れ替わるのを見せる
   if (added) window.scrollTo(0, 0);
-  renderSub(); renderBoard(true); renderEntry(); renderPanes();
+  renderSub(); renderEntry(); renderPanes();
+  if (!added) renderBoard(true); else showNewGame(added);
+}
+// 試合を記録したあと: 結果発表を出して、閉じたら総合順位が入れ替わるのを見せる
+function showNewGame(then) {
+  const n = state.current.games.length, g = state.current.games[n - 1];
+  if (ui.screen !== 'play' || !MJShow.canAuto()) { then(); return; }
+  MJShow.game(g, n, names4(), { ok: '総合順位へ', onClose: then });
 }
 function cancelEdit() { resetInput(); saveInput(); entry.close(); renderEntry(); }
 
@@ -333,7 +341,7 @@ function settlePane(s, fallback) {
   return h('div', null,
     h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''),
       h('span.pane-acts', null,
-        h('button.pill', { type: 'button', onclick: () => shareImage(s, todayTitle()) }, '画像'),
+        h('button.pill', { type: 'button', onclick: () => shareImage(s, todayTitle()) }, '画像・動画'),
         h('button.pill', { type: 'button', onclick: () => copySettlement(s, fallback) }, 'コピー'))),
     U.settle(entries));
 }
@@ -364,10 +372,16 @@ function openGameSheet(id) {
     g.log ? [h('div.sheet-sec', null, `点数の動き（点棒モード・${g.log.hands.length}局）`), MJTenbou.miniChart(g.log, names4()),
       h('button.btn.sm.gold-line.mt', { type: 'button', onclick: () => openMovement(state.current, idx) }, '局ごとの記録・点棒の流れを見る')] : null,
     h('div.sheet-actions', null,
-      h('button.btn' + (g.log ? '' : '.primary'), { type: 'button', onclick: () => startEdit(id) }, 'この試合を修正する'),
+      h('button.btn.gold-line', { type: 'button', onclick: () => { U.closeSheet(); showGame(state.current, idx); } }, '結果発表を見る'),
+      h('button.btn', { type: 'button', onclick: () => startEdit(id) }, 'この試合を修正する'),
       h('button.btn.danger', { type: 'button', onclick: () => deleteGame(id) }, 'この試合を削除する'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, '閉じる'))
   ]);
+}
+// 記録した試合の結果発表を、もう一度見る
+function showGame(s, idx) {
+  const g = s.games[idx]; if (!g) return;
+  MJShow.game(g, idx + 1, [0, 1, 2, 3].map(i => displayName(s.names[i], i)), { sub: s.title || '', actions: [{ label: '画像・動画で送る', fn: () => window.MJImage.openGame(imageOf(s), idx) }] });
 }
 function startEdit(id) {
   const g = state.current.games.find(x => x.id === id); if (!g) return;
@@ -409,7 +423,7 @@ async function finishSession() {
   shareFinished(s);   // 参加者に「対局が終わりました」を送る（共有中だけ）
   state.current = newSession(s.names.slice());
   resetInput(); save(); renderPlay(false); refreshKnownNames();
-  openFinished(s);
+  if (MJShow.canAuto()) MJShow.session(s, { ok: '精算を見る', onClose: () => openFinished(s) }); else openFinished(s);
 }
 // 終わった対局の結果。そのまま画像で送ったり、精算をコピーしたりできる
 function openFinished(s) {
@@ -425,7 +439,7 @@ function openFinished(s) {
     h('div.sheet-sec', null, 'ポイントの精算'),
     U.settle(settlementEntries(s)),
     h('div.sheet-actions', null,
-      h('button.btn.primary', { type: 'button', onclick: () => shareImage(s) }, '結果を画像で送る'),
+      h('button.btn.primary', { type: 'button', onclick: () => shareImage(s) }, '結果を画像・動画で送る'),
       h('button.btn', { type: 'button', onclick: () => copySettlement(s, '対局') }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
   ]);
@@ -607,13 +621,13 @@ function renderDetail() {
   const panes = [
     ['settle', '精算', h('div', null, h('div.pane-head', null, h('span', null, 'ポイントの受け渡し'), h('button.pill', { type: 'button', onclick: () => copySettlement(s, '無題の対局') }, 'コピー')), U.settle(settlementEntries(s)))],
     ['chart', '推移', U.chart(cumulativeSeries(s), names)],
-    ['log', '試合', h('div', null, U.gameLog(s.games, names, gid => openMovement(s, s.games.findIndex(g => g.id === gid)), g => !!g.log), logged ? h('p.hint', null, '行をタップすると、局ごとの記録が見られます。') : null)],
+    ['log', '試合', h('div', null, U.gameLog(s.games, names, gid => { const k = s.games.findIndex(g => g.id === gid); if (s.games[k].log) openMovement(s, k); else showGame(s, k); }), h('p.hint', null, logged ? '行をタップすると、その試合の結果発表（点棒モードの試合は局ごとの記録）が見られます。' : '行をタップすると、その試合の結果発表が見られます。'))],
     logged ? ['move', '点の動き', movementList(s, names)] : null
   ].filter(Boolean);
   const nav = h('div.seg', { role: 'tablist', 'aria-label': '表示の切り替え' }, panes.map(p => h('button', { type: 'button', role: 'tab', 'data-seg': p[0], 'aria-controls': 'dp-' + p[0] }, p[1])));
   add(clear($('detail')), [
     h('h1.page-title.detail-title', null, s.title || '無題の対局'),
-    h('div.detail-meta', null, h('span', null, `${sessionDate(s)} ・ ${s.games.length}試合`), h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像で送る')),
+    h('div.detail-meta', null, h('span', null, `${sessionDate(s)} ・ ${s.games.length}試合`), h('span.pane-acts', null, h('button.pill.on', { type: 'button', onclick: () => MJShow.session(s, { actions: [{ label: '画像・動画で送る', fn: () => shareImage(s, '無題の対局') }] }) }, '結果発表'), h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像・動画'))),
     h('div.sum-grid', null, sum.map((p, i) => h('div.sum-card', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
       h('div.n', null, p.name), h('div.t', { class: cls(p.total) }, fmtPt1(p.total)),
       h('div.s', null, `平均${p.games ? p.avgRank.toFixed(2) : '-'}位 ・ ${p.rankCounts.join('-')}`)))),
@@ -760,8 +774,9 @@ function renderSeason(r) {
       sn.members ? h('button.pill', { type: 'button', onclick: () => openSeasonEdit(sn.id) }, '編集') : null),
     c.own.length ? null : h('p.note.sn-note', null, '名前と4人を決めて', h('b', null, 'シーズンを作る'), 'と、その4人だけの順位を出せます。')
   ]);
+  if (r.games) add(foot, h('button.btn.primary.sn-show', { type: 'button', onclick: () => MJShow.season(r, ended, { actions: [{ label: '画像・動画で送る', fn: () => window.MJImage.openSeason(r, ended) }] }) }, ended ? '結果発表を見る' : '途中経過の発表を見る'));
   if (r.games) add(foot, h('div.btn-row', null,
-    h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像で送る'),
+    h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像・動画で送る'),
     h('button.btn.sm', { type: 'button', onclick: () => copySeason(r, ended) }, '結果をコピー')));
   const rows = c.own.concat(c.years).map(x => seasonResult(all, x)).filter(x => x.season.members || x.games);
   if (rows.length > 1) {
@@ -1329,11 +1344,14 @@ function shareMsg(id, o) {
   p.ops.add(o.op); if (p.ops.size > 60) p.ops.delete(p.ops.values().next().value);
   room.sendTo(id, { t: 'ok', op: o.op }, true);
   save(); refreshKnownNames();
-  renderSub(); renderBoard(true); renderEntry(); renderPanes();
-  offerUndo(`${p.name} さんが第${state.current.games.length}試合を記録しました`, () => {
-    const k = state.current.games.findIndex(g => g.id === gid); if (k < 0) return;
-    state.current.games.splice(k, 1);
-    save(); renderPlay(true); toast('記録を取り消しました');
+  renderSub(); renderEntry(); renderPanes();
+  showNewGame(() => {
+    renderBoard(true);
+    offerUndo(`${p.name} さんが第${state.current.games.length}試合を記録しました`, () => {
+      const k = state.current.games.findIndex(g => g.id === gid); if (k < 0) return;
+      state.current.games.splice(k, 1);
+      save(); renderPlay(true); toast('記録を取り消しました');
+    });
   });
 }
 
@@ -1985,6 +2003,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', e => { if (e.persisted) document.dispatchEvent(new Event('visibilitychange')); });
 window.addEventListener('pagehide', touchShare);
 
+MJShow.bindSwitch($('show-auto'));
 load();
 tbLoad();
 migrateOnlineHost();

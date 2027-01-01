@@ -1,6 +1,6 @@
 /* 麻雀精算: 結果発表の音（曲と効果音は snd/ の1本にまとめてある。演出の時刻は show.js の timelineOf と合わせてある）
  * ブラウザの決まりで、画面を1回もさわっていないと鳴らせない。さわったときに、鳴らせるようにしておく。
- * ほかのアプリの音楽は止めない。iPhone の消音スイッチにも従う。
+ * iPhone の消音モードでも鳴らす（そのあいだ、ほかのアプリの音楽は止まる）。曲を鳴らしていないときは、ほかの音楽をじゃましない。
  * 参加者のスマホは、はじめは音なし（同じ部屋で何台も、少しずれて鳴らないように）。
  */
 (function () {
@@ -20,16 +20,21 @@ function bindSwitch(el) {
   });
 }
 
+// 音のあつかい（iPhone）: playback = 消音モードでも鳴る / ambient = 消音に従い、ほかの音楽を止めない
+function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 対応していない端末 */ } }
 function context() {
   if (ctx) return ctx;
   const A = window.AudioContext || window.webkitAudioContext;
   if (!A) return null;
-  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { /* 対応していない端末 */ }
+  session('ambient');
   try { ctx = new A(); } catch (e) { ctx = null; }
   return ctx;
 }
 // 使わないあいだは止めておく（電池のため）
-function idle() { setTimeout(() => { if (ctx && !cur && !busy && ctx.state === 'running') ctx.suspend().catch(() => { /* そのままでよい */ }); }, 400); }
+function idle() {
+  const rest = () => { if (!cur) session('ambient'); };
+  setTimeout(() => { if (!ctx || cur || busy) return; if (ctx.state === 'running') ctx.suspend().then(rest, rest); else rest(); }, 400);
+}
 function unlock() {
   if (!on() || (unlocked && ctx.state !== 'interrupted')) return;
   const c = context(); if (!c) return;
@@ -66,11 +71,12 @@ function begin(p, buf, from) {
 function play(name, champ) {
   stop();
   if (!on() || !context()) return;
+  session('playback');
   const p = cur = { t0: performance.now(), base: 0, champ, buf: null, src: null, gain: null };
   Promise.all([load(name), ctx.resume()]).then(([buf]) => {
     if (cur !== p) { idle(); return; }
     p.buf = buf; begin(p, buf, p.base + (performance.now() - p.t0) / 1000);   // 読むのが遅れたら、その分だけ先から
-  }).catch(() => { if (cur === p) cur = null; });
+  }).catch(() => { if (cur === p) cur = null; idle(); });
 }
 function jump(sec) {
   const p = cur, to = sec === undefined ? (p && p.champ) : sec; if (!p || p.base + (performance.now() - p.t0) / 1000 >= to) return;

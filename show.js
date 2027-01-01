@@ -7,7 +7,7 @@
 (function () {
 'use strict';
 const U = window.MJUI;
-const { h, clear, cls, PC } = U;
+const { h, clear, cls, PC, HEX } = U;
 const KEY_AUTO = 'mj_show';   // '0' = 試合・対局のあとに自動では出さない
 const MAX_ROWS = 3;           // 1位のほかに出す人数（多いシーズンでも、1画面に収める）
 let cur = null;
@@ -26,7 +26,7 @@ const widthOf = t => Array.from(t).reduce((a, c) => a + (/[ -~｡-ﾟ]/.test(c) 
 const rise = (sel, ...c) => h(sel + '.sw-m', null, h('span', null, c));
 
 /* o = { kind: 'game' | 'session' | 'season', head: 大きな見出し（英数字）, title, sub, tag: 1位の札（英数字）,
-         label: 1位の札の横の文字, rows: [{ rank, name, pt, note, pc }]（順位の順）, ok: ボタンの文字,
+         label: 1位の札の横の文字, rows: [{ rank, name, pt, note, pc, hex（pc と同じ色。canvas 用） }]（順位の順）, ok: ボタンの文字,
          actions: [{ label, fn }], onClose } */
 function play(o) {
   if (cur) cur.close();
@@ -138,33 +138,36 @@ function play(o) {
   at(t, finish);
 }
 
-/* ---------- 試合・対局・シーズンの結果を、play に渡す形にする ---------- */
+/* ---------- 試合・対局・シーズンの結果を、play（と video.js）に渡す形にする ---------- */
 const byRank = rows => rows.sort((a, b) => a.rank - b.rank || b.pt - a.pt);
 const two = n => String(n).padStart(2, '0');
 // g = 試合 / no = 第何試合
-function game(g, no, names, more) {
-  play(Object.assign({
+function gameOf(g, no, names) {
+  return {
     kind: 'game', head: `GAME ${two(no)}`, title: `第${no}試合`, tag: 'WINNER', label: 'トップ',
-    rows: byRank([0, 1, 2, 3].map(i => ({ rank: g.ranks[i], name: names[i], pt: g.pts[i], pc: PC[i], note: g.scores ? fmtScore(g.scores[i]) + ' 点' : '' })))
-  }, more));
+    rows: byRank([0, 1, 2, 3].map(i => ({ rank: g.ranks[i], name: names[i], pt: g.pts[i], pc: PC[i], hex: HEX[i], note: g.scores ? fmtScore(g.scores[i]) + ' 点' : '' })))
+  };
 }
 // s = { title, names, games }
-function session(s, more) {
+function sessionOf(s) {
   const totals = sessionTotals(s);
-  play(Object.assign({
+  return {
     kind: 'session', head: 'FINAL RESULT', title: s.title || '対局', sub: `全${s.games.length}試合`, tag: 'WINNER', label: '優勝',
-    rows: byRank(sessionSummary(s).map((p, i) => ({ rank: rankOf(totals, i), name: p.name, pt: p.total, pc: PC[i], note: `トップ ${p.rankCounts[0]}回 ・ 平均 ${p.avgRank.toFixed(2)}位` })))
-  }, more));
+    rows: byRank(sessionSummary(s).map((p, i) => ({ rank: rankOf(totals, i), name: p.name, pt: p.total, pc: PC[i], hex: HEX[i], note: `トップ ${p.rankCounts[0]}回 ・ 平均 ${p.avgRank.toFixed(2)}位` })))
+  };
 }
 // r = seasonResult の結果
-function season(r, ended, more) {
-  play(Object.assign({
+function seasonOf(r, ended) {
+  return {
     kind: 'season', head: ended ? 'SEASON RESULT' : 'SEASON RANKING', title: r.season.name, sub: `${ended ? '最終結果' : '途中経過'} ・ ${r.games}試合`, tag: ended ? 'CHAMPION' : 'LEADER', label: ended ? '優勝' : '首位',
     rows: byRank(r.stats.map(x => ({ rank: x.rank, name: x.name, pt: x.total, note: `${x.games}試合 ・ ${x.rank === 1 ? `トップ ${x.rankCounts[0]}回 ・ ` : ''}平均 ${x.avgRank.toFixed(2)}位` })))
-  }, more));
+  };
 }
+const game = (g, no, names, more) => play(Object.assign(gameOf(g, no, names), more));
+const session = (s, more) => play(Object.assign(sessionOf(s), more));
+const season = (r, ended, more) => play(Object.assign(seasonOf(r, ended), more));
 // 試合のあとに自動で出してよいか（ほかの画面をひらいている・見ていないときは、じゃましない）
 function canAuto() { return auto() && !cur && !U.sheetKind() && document.visibilityState === 'visible'; }
 
-window.MJShow = { play, game, session, season, auto, canAuto, bindSwitch, get open() { return !!cur; } };
+window.MJShow = { play, game, session, season, gameOf, sessionOf, seasonOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };
 })();

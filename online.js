@@ -101,7 +101,7 @@ function renderPanes() {
     const entries = settlementEntries(model), n = calcTransfers(entries).length;
     ps.appendChild(h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''),
       h('span.pane-acts', null,
-        h('button.pill', { type: 'button', onclick: () => shareImage(model) }, '画像'),
+        h('button.pill', { type: 'button', onclick: () => shareImage(model) }, '画像・動画'),
         h('button.pill', { type: 'button', onclick: () => copySettle(model) }, 'コピー'))));
     ps.appendChild(U.settle(entries));
   }
@@ -415,7 +415,7 @@ function onFin(f) {
     h('label.check', null, h('span', null, '終わったら自動で自分の履歴に保存'), chk),
     h('div.sheet-actions', null,
       done ? null : h('button.btn.primary', { type: 'button', onclick: () => { const r = saveToHistory(m, m.title || todayTitle()); toast(savedMsg(r), 3600); if (r.ok) U.closeSheet(); } }, '自分の履歴に保存'),
-      h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像で送る'),
+      h('button.btn' + (done ? '.primary' : '.gold-line'), { type: 'button', onclick: () => shareImage(m) }, '結果を画像・動画で送る'),
       h('button.btn', { type: 'button', onclick: () => copySettle(m) }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, done ? 'とじる' : '保存しない'))
   ]);

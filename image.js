@@ -244,7 +244,7 @@ async function openResult(s) {
   const rules = s.games.map(g => g.rule).filter(Boolean);
   const rule = s.rule || rules[rules.length - 1] || null;
   const sub = [st.day, `${s.games.length}試合`, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
-  await openImage(() => draw({ head: 'FINAL RESULT', title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}.png`, `${s.title || '対局'} の結果の画像`);
+  await openImage(() => draw({ head: 'FINAL RESULT', title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}`, `${s.title || '対局'} の結果の画像`, window.MJShow.sessionOf({ title: s.title, names, games: s.games }));
 }
 /* 1試合だけの結果の画像。s は openResult と同じ / k: 何番目の試合か（0から） */
 async function openGame(s, k) {
@@ -252,17 +252,24 @@ async function openGame(s, k) {
   const names = [0, 1, 2, 3].map(i => displayName(s.names[i], i));
   const st = stamp(g.at || s.time || Date.now()), rule = g.rule || s.rule;
   const sub = [st.day, s.title, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
-  await openImage(() => draw({ head: `GAME ${String(k + 1).padStart(2, '0')}`, title: `第${k + 1}試合`, sub, names, games: [g], one: true }), `mahjong_${st.file}_${k + 1}.png`, `第${k + 1}試合の結果の画像`);
+  await openImage(() => draw({ head: `GAME ${String(k + 1).padStart(2, '0')}`, title: `第${k + 1}試合`, sub, names, games: [g], one: true }), `mahjong_${st.file}_${k + 1}`, `第${k + 1}試合の結果の画像`, Object.assign(window.MJShow.gameOf(g, k + 1, names), { sub: s.title || '' }));
 }
 /* シーズンの結果の画像。r = seasonResult の結果 / ended: 終わったシーズンか */
 async function openSeason(r, ended) {
   if (!r || !r.games) { U.toast('まだ試合がありません'); return; }
   const title = r.season.name;
   const sub = [ended ? '最終結果' : `途中経過（${stamp(Date.now()).day}）`, `${r.games}試合`, `${r.sessions.length}回の対局`].join(' ・ ');
-  await openImage(() => drawSeason({ title, sub, ended, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}.png`, `${title} の結果の画像`);
+  await openImage(() => drawSeason({ title, sub, ended, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}`, `${title} の結果の画像`, window.MJShow.seasonOf(r, ended));
 }
-// make() で描いた canvas を画像にして、送る・保存する画面を出す
-async function openImage(make, fname, alt) {
+// 端末の「共有」でファイルを送る（画像・動画で共通）
+function canShare(file) { try { return !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; } }
+async function share(file, save) {
+  try { await navigator.share({ files: [file] }); }
+  catch (e) { if (!e || e.name !== 'AbortError') U.toast(`送れませんでした。「${save}」から送ってください`, 4000); }
+}
+// make() で描いた canvas を画像にして、送る・保存する画面を出す。show: 動画にするときの結果（show.js の形）
+const KEY_SEND = 'mj_send_seg';
+async function openImage(make, base, alt, show) {
   let blob = null;
   try {
     await load();
@@ -270,24 +277,28 @@ async function openImage(make, fname, alt) {
     blob = await new Promise(res => cv.toBlob(res, 'image/png'));
   } catch (e) { blob = null; }
   if (!blob) { U.toast('画像を作れませんでした'); return; }
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob), fname = base + '.png';
   let file = null;
   try { file = new File([blob], fname, { type: 'image/png' }); } catch (e) { file = null; }
-  const canShare = !!(file && navigator.canShare && navigator.share && (() => { try { return navigator.canShare({ files: [file] }); } catch (e) { return false; } })());
-  const send = async () => {
-    try { await navigator.share({ files: [file] }); }
-    catch (e) { if (!e || e.name !== 'AbortError') U.toast('送れませんでした。「画像を保存」から送ってください', 4000); }
-  };
+  const can = canShare(file), video = window.MJVideo.pane(show, base, alt.replace('画像', '動画'));
+  video.el.id = 'send-video'; video.el.setAttribute('role', 'tabpanel');
+  const tab = (seg, label) => h('button', { type: 'button', role: 'tab', 'data-seg': seg, 'aria-controls': 'send-' + seg }, label);
+  const nav = h('div.seg', { role: 'tablist', 'aria-label': '送るもの' }, tab('image', '画像'), tab('video', '動画'));
   U.openSheet('image', [
-    h('h3', null, '結果を画像で送る'),
-    h('div.img-wrap', null, h('img.result-img', { src: url, alt, width: 1080 })),
-    h('p.hint.center', null, canShare ? 'LINE などのアプリを選んで、そのまま送れます' : '画像を長押しすると、保存やコピーができます'),
-    h('div.sheet-actions', null,
-      canShare ? h('button.btn.primary', { type: 'button', onclick: send }, '画像を送る') : null,
-      h('a.btn' + (canShare ? '' : '.primary'), { href: url, download: fname }, '画像を保存'),
-      h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
-  ], () => setTimeout(() => URL.revokeObjectURL(url), 4000));
+    h('h3', null, '結果を送る'),
+    nav,
+    h('div', { id: 'send-image', role: 'tabpanel' },
+      h('div.img-wrap', null, h('img.result-img', { src: url, alt, width: 1080 })),
+      h('p.hint.center', null, can ? 'LINE などのアプリを選んで、そのまま送れます' : '画像を長押しすると、保存やコピーができます'),
+      h('div.sheet-actions', null,
+        can ? h('button.btn.primary', { type: 'button', onclick: () => share(file, '画像を保存') }, '画像を送る') : null,
+        h('a.btn' + (can ? '' : '.primary'), { href: url, download: fname }, '画像を保存'),
+        h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))),
+    video.el
+  ], () => { video.stop(); setTimeout(() => URL.revokeObjectURL(url), 4000); });
+  U.Tabs(nav, KEY_SEND, seg => { if (seg === 'video') video.start(); else video.pause(); });
 }
 
-window.MJImage = { draw, openResult, openGame, openSeason };
+// kit: video.js でも使う道具
+window.MJImage = { draw, openResult, openGame, openSeason, kit: { C, SANS, DISP, metal, fit, text, ptColor, load, canShare, share } };
 })();

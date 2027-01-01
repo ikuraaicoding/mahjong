@@ -613,6 +613,46 @@ test('自分から払うもの: 点棒を渡す・チョンボだけ', () => {
   eq(L1.riichi, [0, 3]);   // 受け渡しのあとも、リーチはそのまま
 });
 
+/* ---------- 動画（video.js の MP4） ---------- */
+function loadMux() {
+  const win = { MJUI: {}, MJImage: { kit: {} } };
+  const ctx = vm.createContext({ window: win, Math, Uint8Array, DataView, Array });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'video.js'), 'utf8'), ctx, { filename: 'video.js' });
+  return win.MJVideo.mux;
+}
+// 箱（box）の一覧。中に箱が入るものは、たどって開く
+function boxes(buf, from, to, out) {
+  const b = Buffer.from(buf.buffer, buf.byteOffset, buf.length);
+  for (let i = from; i < to;) {
+    const n = b.readUInt32BE(i), type = b.toString('latin1', i + 4, i + 8);
+    if (n < 8 || i + n > to) throw new Error(`${type} の長さがおかしい: ${n}`);
+    const at = i + 8;
+    out[type] = { at, end: i + n, u32: k => b.readUInt32BE(at + k * 4) };
+    if (['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts'].indexOf(type) >= 0) boxes(buf, i + 8, i + n, out);
+    i += n;
+  }
+  return out;
+}
+const vframe = (n, key, pts) => ({ data: Uint8Array.from({ length: n }, () => 7), key, pts });
+test('動画: MP4 の目次が、映像の位置と長さに合っている', () => {
+  const out = loadMux()({ w: 1080, h: 1920, fps: 30, avcC: [1, 100, 0, 40], frames: [vframe(50, true, 0), vframe(20, false, 1), vframe(30, true, 2)] });
+  const b = boxes(out, 0, out.length, {});
+  eq(b.stco.u32(2), b.mdat.at);
+  eq(b.mdat.end - b.mdat.at, 100);
+  eq([b.stsz.u32(2), b.stsz.u32(3), b.stsz.u32(4), b.stsz.u32(5)], [3, 50, 20, 30]);
+  eq([b.stss.u32(1), b.stss.u32(2), b.stss.u32(3)], [2, 1, 3]);
+  eq([b.stts.u32(2), b.stts.u32(3) * 30], [3, b.mdhd.u32(3)]);
+  ok(!b.ctts && !b.elst);
+  ok(b.moov.at < b.mdat.at, '目次が先');
+});
+test('動画: 見せる順と詰める順がちがうとき、ずれを書く', () => {
+  const out = loadMux()({ w: 1080, h: 1920, fps: 30, avcC: [1], frames: [vframe(5, true, 0), vframe(5, false, 2), vframe(5, false, 1)] });
+  const b = boxes(out, 0, out.length, {});
+  eq([0, 1, 2].map(i => b.ctts.u32(3 + i * 2) / 512), [1, 2, 0]);   // 0, +1, -1 を、全体で1コマうしろへ
+  eq(b.elst.u32(3), 512);
+  eq(b.stco.u32(2), b.mdat.at);
+});
+
 test('sw.js: 一覧のファイルがすべてあり、img の画像もすべて入っている', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const files = sw.slice(sw.indexOf('['), sw.indexOf(']')).match(/'\.\/[^']+'/g).map(x => x.slice(3, -1));

@@ -516,6 +516,11 @@ body.sheet-open #toast { top: calc(14px + env(safe-area-inset-top)); bottom: aut
 @keyframes pop { from { transform: scale(.55); opacity: 0; } 70% { transform: scale(1.07); opacity: 1; } to { transform: none; } }
 
 /* ----- 結果の画像 ----- */
+#sheet[data-kind="image"] .result-img { max-height: 46vh; max-height: 46dvh; }
+.vid-pane canvas.result-img, .vid-pane video.result-img { aspect-ratio: 9 / 16; background: #060607; }
+.vid-bar { height: 4px; margin: 0 auto 10px; max-width: 260px; border-radius: 2px; overflow: hidden; background: var(--surface-3); }
+.vid-bar i { display: block; width: 0; height: 100%; background: var(--gold-grad); }
+.vid-msg { padding: 26px 6px 18px; }
 .img-wrap { display: flex; justify-content: center; margin: 2px 0 10px; }
 .result-img { display: block; width: auto; max-width: 100%; height: auto; max-height: 54vh; max-height: 54dvh; border-radius: 16px; border: 1px solid var(--border-2); box-shadow: 0 12px 34px rgba(0,0,0,.5); -webkit-touch-callout: default; }
 

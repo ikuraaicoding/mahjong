@@ -341,7 +341,7 @@ function settlePane(s, fallback) {
   return h('div', null,
     h('div.pane-head', null, h('span', null, n ? `${n}回の受け渡しで精算できます` : ''),
       h('span.pane-acts', null,
-        h('button.pill', { type: 'button', onclick: () => shareImage(s, todayTitle()) }, '画像'),
+        h('button.pill', { type: 'button', onclick: () => shareImage(s, todayTitle()) }, '画像・動画'),
         h('button.pill', { type: 'button', onclick: () => copySettlement(s, fallback) }, 'コピー'))),
     U.settle(entries));
 }
@@ -381,7 +381,7 @@ function openGameSheet(id) {
 // 記録した試合の結果発表を、もう一度見る
 function showGame(s, idx) {
   const g = s.games[idx]; if (!g) return;
-  MJShow.game(g, idx + 1, [0, 1, 2, 3].map(i => displayName(s.names[i], i)), { sub: s.title || '', actions: [{ label: '画像で送る', fn: () => window.MJImage.openGame(imageOf(s), idx) }] });
+  MJShow.game(g, idx + 1, [0, 1, 2, 3].map(i => displayName(s.names[i], i)), { sub: s.title || '', actions: [{ label: '画像・動画で送る', fn: () => window.MJImage.openGame(imageOf(s), idx) }] });
 }
 function startEdit(id) {
   const g = state.current.games.find(x => x.id === id); if (!g) return;
@@ -439,7 +439,7 @@ function openFinished(s) {
     h('div.sheet-sec', null, 'ポイントの精算'),
     U.settle(settlementEntries(s)),
     h('div.sheet-actions', null,
-      h('button.btn.primary', { type: 'button', onclick: () => shareImage(s) }, '結果を画像で送る'),
+      h('button.btn.primary', { type: 'button', onclick: () => shareImage(s) }, '結果を画像・動画で送る'),
       h('button.btn', { type: 'button', onclick: () => copySettlement(s, '対局') }, '精算をコピー'),
       h('button.link', { type: 'button', onclick: U.closeSheet }, 'とじる'))
   ]);
@@ -627,7 +627,7 @@ function renderDetail() {
   const nav = h('div.seg', { role: 'tablist', 'aria-label': '表示の切り替え' }, panes.map(p => h('button', { type: 'button', role: 'tab', 'data-seg': p[0], 'aria-controls': 'dp-' + p[0] }, p[1])));
   add(clear($('detail')), [
     h('h1.page-title.detail-title', null, s.title || '無題の対局'),
-    h('div.detail-meta', null, h('span', null, `${sessionDate(s)} ・ ${s.games.length}試合`), h('span.pane-acts', null, h('button.pill.on', { type: 'button', onclick: () => MJShow.session(s, { actions: [{ label: '画像で送る', fn: () => shareImage(s, '無題の対局') }] }) }, '結果発表'), h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像で送る'))),
+    h('div.detail-meta', null, h('span', null, `${sessionDate(s)} ・ ${s.games.length}試合`), h('span.pane-acts', null, h('button.pill.on', { type: 'button', onclick: () => MJShow.session(s, { actions: [{ label: '画像・動画で送る', fn: () => shareImage(s, '無題の対局') }] }) }, '結果発表'), h('button.pill.on', { type: 'button', onclick: () => shareImage(s, '無題の対局') }, '画像・動画'))),
     h('div.sum-grid', null, sum.map((p, i) => h('div.sum-card', { class: rankOf(totals, i) === 1 ? 'top' : null, style: { '--pc': PC[i] } },
       h('div.n', null, p.name), h('div.t', { class: cls(p.total) }, fmtPt1(p.total)),
       h('div.s', null, `平均${p.games ? p.avgRank.toFixed(2) : '-'}位 ・ ${p.rankCounts.join('-')}`)))),
@@ -774,9 +774,9 @@ function renderSeason(r) {
       sn.members ? h('button.pill', { type: 'button', onclick: () => openSeasonEdit(sn.id) }, '編集') : null),
     c.own.length ? null : h('p.note.sn-note', null, '名前と4人を決めて', h('b', null, 'シーズンを作る'), 'と、その4人だけの順位を出せます。')
   ]);
-  if (r.games) add(foot, h('button.btn.primary.sn-show', { type: 'button', onclick: () => MJShow.season(r, ended, { actions: [{ label: '画像で送る', fn: () => window.MJImage.openSeason(r, ended) }] }) }, ended ? '結果発表を見る' : '途中経過の発表を見る'));
+  if (r.games) add(foot, h('button.btn.primary.sn-show', { type: 'button', onclick: () => MJShow.season(r, ended, { actions: [{ label: '画像・動画で送る', fn: () => window.MJImage.openSeason(r, ended) }] }) }, ended ? '結果発表を見る' : '途中経過の発表を見る'));
   if (r.games) add(foot, h('div.btn-row', null,
-    h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像で送る'),
+    h('button.btn.sm.gold-line', { type: 'button', onclick: () => window.MJImage.openSeason(r, ended) }, '画像・動画で送る'),
     h('button.btn.sm', { type: 'button', onclick: () => copySeason(r, ended) }, '結果をコピー')));
   const rows = c.own.concat(c.years).map(x => seasonResult(all, x)).filter(x => x.season.members || x.games);
   if (rows.length > 1) {

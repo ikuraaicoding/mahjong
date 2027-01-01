@@ -2,7 +2,8 @@
  * 結果発表（show.js）と同じ演出を、canvas に1コマずつ描いて、縦長の MP4 にする。通信はしない（端末の中だけで作る）。
  * ふつうは WebCodecs で H.264 にして、下の mux() で MP4 に詰める（見る時間より早くできることが多い）。
  * WebCodecs がない端末では、再生しながら MediaRecorder で録る（再生と同じ時間がかかる）。
- * logic.js / ui.js / image.js が先に必要。
+ * 音は snd/ の曲（AAC）を、そのまま詰めるだけ。
+ * logic.js / ui.js / image.js / sound.js / show.js が先に必要。
  */
 (function () {
 'use strict';
@@ -28,25 +29,11 @@ function bezier(x1, y1, x2, y2) {
 const OUT = bezier(0.16, 1, 0.3, 1), INOUT = bezier(0.76, 0, 0.24, 1), IN = bezier(0.7, 0, 0.84, 0), BLADE = bezier(0.65, 0.05, 0.3, 1);
 const lin = x => Math.min(1, Math.max(0, x));
 
-/* ---------- 進み方（秒） ---------- */
-function timeline(o, n) {
-  const big = o.kind !== 'game', T = { rows: [] };
-  T.off = big ? 1.5 : 1.15;                 // 大きな見出しが消え始める
-  T.list = T.off + 0.33;
-  let t = T.list + 0.22;
-  const step = big ? Math.min(0.42, 1.7 / Math.max(1, n)) : 0.24;
-  for (let i = n - 1; i >= 0; i--) { T.rows[i] = t; t += step; }   // 下の順位から
-  t += big ? 0.8 : 0.5;
-  T.blade = t; T.champ = t + 0.43;
-  T.end = T.champ + (big ? 4 : 3.4);        // さいごは止めて見せる
-  return T;
-}
-
 /* ---------- 1コマを描く。o は show.js の gameOf / sessionOf / seasonOf の形 ---------- */
 function scene(o) {
   const champs = o.rows.filter(r => r.rank === 1), rest = o.rows.filter(r => r.rank !== 1);
   const shown = rest.slice(0, MAX_ROWS), more = rest.length - shown.length;
-  const T = timeline(o, shown.length);
+  const T = window.MJShow.timelineOf(o.kind, shown.length);
   const names = champs.slice(0, 4).map(r => r.name);
   let L = null;
 
@@ -107,9 +94,9 @@ function scene(o) {
     const g = ctx.createRadialGradient(W / 2, 560, 0, W / 2, 560, 1000);
     g.addColorStop(0, `rgba(220,183,102,${0.18 * a})`); g.addColorStop(1, 'rgba(220,183,102,0)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    const one = ctx.createLinearGradient(0, 90, 0, 1330);
+    const one = ctx.createLinearGradient(0, 220, 0, 1460);
     one.addColorStop(0, `rgba(226,190,112,${0.42 * a})`); one.addColorStop(0.5, `rgba(226,190,112,${0.13 * a})`); one.addColorStop(1, 'rgba(226,190,112,0)');
-    text(ctx, '1', W + 10 + 190 * (1 - OUT(lin((t - T.champ) / 1.6))), 1420, `400 1900px ${DISP}`, one, 'right');
+    text(ctx, '1', W + 10 + 190 * (1 - OUT(lin((t - T.champ) / 1.6))), 1550, `400 1900px ${DISP}`, one, 'right');
   }
   function header(ctx, t) {
     const p = OUT(lin((t - T.list) / 0.75)); if (p <= 0) return;
@@ -119,7 +106,7 @@ function scene(o) {
     ctx.font = `700 36px ${SANS}`;
     const t1 = fit(ctx, o.title, max);
     rise(ctx, t1, W - PAD, o.sub ? 112 : 154, 36, `700 36px ${SANS}`, C.text, p, 'right');
-    if (o.sub) { ctx.font = `500 32px ${SANS}`; rise(ctx, fit(ctx, o.sub, max), W - PAD, 158, 32, `500 32px ${SANS}`, C.text2, p, 'right'); }
+    if (o.sub) { ctx.font = `500 32px ${SANS}`; rise(ctx, fit(ctx, o.sub, max), W - PAD, 158, 32, `500 32px ${SANS}`, '#cfcabf', p, 'right'); }
     line(ctx, PAD, 190, IW * lin((t - T.list) / 0.4), C.line);
   }
   function row(ctx, r, i, t) {
@@ -193,22 +180,44 @@ function scene(o) {
     }
     blade(ctx, t);
   }
-  return { draw, end: T.end, T };
+  return { draw, end: T.end, T, track: T.track };
 }
 
 /* =====================================================================
-   MP4 に詰める（映像1本・1コマの長さが一定のものだけ）
-   v = { w, h, fps, avcC, color, frames: [{ data, key, pts（何コマ目に見せるか） }] }
+   MP4 に詰める（映像1本・1コマの長さが一定のものだけ。音は readAac で読んだものを、そのまま）
+   v = { w, h, fps, avcC, color, frames: [{ data, key, pts（何コマ目に見せるか） }], audio: readAac の返り値か null }
 ===================================================================== */
+const bytes = a => (a instanceof Uint8Array ? a : Uint8Array.from(a));
+const cat = list => { const p = list.map(bytes), out = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; p.forEach(x => { out.set(x, i); i += x.length; }); return out; };
+const u16 = n => [(n >> 8) & 255, n & 255], u32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const str = s => Array.from(s).map(c => c.charCodeAt(0)), zero = n => new Uint8Array(n);
+const words = list => { const out = new Uint8Array(list.length * 4), d = new DataView(out.buffer); list.forEach((n, i) => d.setUint32(i * 4, n)); return out; };
+const box = (type, ...c) => { const b = cat(c); return cat([u32(b.length + 8), str(type), b]); };
+const full = (type, ver, flags, ...c) => box(type, [ver, 0, 0, flags], ...c);
+
+// 音のファイル（m4a・1本だけ）から、AAC の中身を取り出す。{ stsd, scale, delay, frames }
+const AAC = 1024;   // AAC の1コマの長さ（サンプル数）
+function readAac(buf) {
+  const u = new Uint8Array(buf), d = new DataView(u.buffer, u.byteOffset, u.length), at = {};
+  (function walk(i, to) {
+    while (i + 8 <= to) {
+      const n = d.getUint32(i), type = String.fromCharCode(u[i + 4], u[i + 5], u[i + 6], u[i + 7]);
+      if (n < 8 || i + n > to) return;
+      at[type] = { i, body: i + 8, end: i + n };
+      if (['moov', 'trak', 'edts', 'mdia', 'minf', 'stbl'].indexOf(type) >= 0) walk(i + 8, i + n);
+      i += n;
+    }
+  })(0, u.length);
+  if (!at.stsd || !at.stsz || !at.mdat || !at.mdhd) throw new Error('m4a');
+  const z = at.stsz.body, count = d.getUint32(z + 8), frames = [];
+  let p = at.mdat.body;
+  for (let k = 0; k < count; k++) { const n = d.getUint32(z + 4) || d.getUint32(z + 12 + k * 4); frames.push(u.subarray(p, p + n)); p += n; }
+  if (p !== at.mdat.end) throw new Error('m4a');
+  return { stsd: u.slice(at.stsd.i, at.stsd.end), scale: d.getUint32(at.mdhd.body + 12), delay: at.elst ? Math.max(0, d.getInt32(at.elst.body + 12)) : 0, frames };
+}
+
 function mux(v) {
-  const bytes = a => (a instanceof Uint8Array ? a : Uint8Array.from(a));
-  const cat = list => { const p = list.map(bytes), out = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; p.forEach(x => { out.set(x, i); i += x.length; }); return out; };
-  const u16 = n => [(n >> 8) & 255, n & 255], u32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-  const str = s => Array.from(s).map(c => c.charCodeAt(0)), zero = n => new Uint8Array(n);
-  const box = (type, ...c) => { const b = cat(c); return cat([u32(b.length + 8), str(type), b]); };
-  const full = (type, ver, flags, ...c) => box(type, [ver, 0, 0, flags], ...c);
-  const words = list => { const out = new Uint8Array(list.length * 4), d = new DataView(out.buffer); list.forEach((n, i) => d.setUint32(i * 4, n)); return out; };
-  const n = v.frames.length, TICK = 512, scale = v.fps * TICK, dur = n * TICK, ms = Math.round(n * 1000 / v.fps);
+  const n = v.frames.length, TICK = 512, scale = v.fps * TICK, ms = Math.round(n * 1000 / v.fps);
   const matrix = words([0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000]);
   // 見せる順と詰める順がちがうときだけ、ずれを書く
   const shift = v.frames.map((f, i) => f.pts - i), lead = -Math.min(0, ...shift), moved = shift.some(s => s !== 0);
@@ -216,26 +225,38 @@ function mux(v) {
   const c = v.color || { p: 1, t: 1, m: 1, full: false };
   const avc1 = box('avc1', zero(6), u16(1), zero(16), u16(v.w), u16(v.h), u32(0x480000), u32(0x480000), zero(4), u16(1), zero(32), u16(24), [255, 255],
     box('avcC', v.avcC), box('colr', str('nclx'), u16(c.p), u16(c.t), u16(c.m), [c.full ? 128 : 0]));
-  const stbl = at => box('stbl',
-    full('stsd', 0, 0, u32(1), avc1),
-    full('stts', 0, 0, words([1, n, TICK])),
-    full('stss', 0, 0, words([keys.length].concat(keys))),
-    moved ? full('ctts', 0, 0, words([n].concat(...shift.map(s => [1, (s + lead) * TICK])))) : [],
-    full('stsc', 0, 0, words([1, 1, n, 1])),
-    full('stsz', 0, 0, words([0, n].concat(v.frames.map(f => f.data.length)))),
-    full('stco', 0, 0, words([1, at])));
-  const moov = at => box('moov',
-    full('mvhd', 0, 0, zero(8), u32(1000), u32(ms), u32(0x10000), u16(0x100), zero(10), matrix, zero(24), u32(2)),
-    box('trak',
-      full('tkhd', 0, 3, zero(8), u32(1), zero(4), u32(ms), zero(8), zero(8), matrix, u32(v.w * 65536), u32(v.h * 65536)),
-      moved ? box('edts', full('elst', 0, 0, words([1, ms, lead * TICK, 0x10000]))) : [],
-      box('mdia',
-        full('mdhd', 0, 0, zero(8), u32(scale), u32(dur), u16(0x55c4), u16(0)),
-        full('hdlr', 0, 0, zero(4), str('vide'), zero(12), str('video'), [0]),
-        box('minf', full('vmhd', 0, 1, zero(8)), box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))), stbl(at)))));
+  const tracks = [{
+    data: v.frames.map(f => f.data), rate: v.fps, scale, tick: TICK, delay: lead * TICK, edit: moved, w: v.w, h: v.h, type: 'vide', head: full('vmhd', 0, 1, zero(8)), stsd: full('stsd', 0, 0, u32(1), avc1),
+    more: [full('stss', 0, 0, words([keys.length].concat(keys))), moved ? full('ctts', 0, 0, words([n].concat(...shift.map(s => [1, (s + lead) * TICK])))) : []]
+  }];
+  const a = v.audio;
+  if (a) tracks.push({   // 映像より長い分は入れない
+    data: a.frames.slice(0, Math.ceil((n / v.fps * a.scale + a.delay) / AAC)), rate: a.scale / AAC, scale: a.scale, tick: AAC, delay: a.delay, edit: a.delay > 0, w: 0, h: 0, type: 'soun', head: full('smhd', 0, 0, zero(4)), stsd: a.stsd, more: []
+  });
+  // 1秒ごとに、映像と音を交互に置く
+  const order = [];
+  tracks.forEach(t => { t.chunks = []; });
+  for (let s = 0; tracks.some(t => Math.ceil(s * t.rate) < t.data.length); s++) tracks.forEach(t => {
+    const part = t.data.slice(Math.ceil(s * t.rate), Math.ceil((s + 1) * t.rate)); if (!part.length) return;
+    const k = { n: part.length, at: 0, data: cat(part) }; t.chunks.push(k); order.push(k);
+  });
+  const trak = (t, i) => box('trak',
+    full('tkhd', 0, 3, zero(8), u32(i + 1), zero(4), u32(ms), zero(12), u16(t.type === 'soun' ? 0x100 : 0), zero(2), matrix, u32(t.w * 65536), u32(t.h * 65536)),
+    t.edit ? box('edts', full('elst', 0, 0, words([1, ms, t.delay, 0x10000]))) : [],
+    box('mdia',
+      full('mdhd', 0, 0, zero(8), u32(t.scale), u32(t.data.length * t.tick), u16(0x55c4), u16(0)),
+      full('hdlr', 0, 0, zero(4), str(t.type), zero(12), str(t.type === 'soun' ? 'sound' : 'video'), [0]),
+      box('minf', t.head, box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))),
+        box('stbl', t.stsd, full('stts', 0, 0, words([1, t.data.length, t.tick])), ...t.more,
+          full('stsc', 0, 0, words([t.chunks.length].concat(...t.chunks.map((k, j) => [j + 1, k.n, 1])))),
+          full('stsz', 0, 0, words([0, t.data.length].concat(t.data.map(x => x.length)))),
+          full('stco', 0, 0, words([t.chunks.length].concat(t.chunks.map(k => k.at))))))));
+  const moov = () => box('moov', full('mvhd', 0, 0, zero(8), u32(1000), u32(ms), u32(0x10000), u16(0x100), zero(10), matrix, zero(24), u32(tracks.length + 1)), ...tracks.map(trak));
   const ftyp = box('ftyp', str('isom'), u32(512), str('isomiso2avc1mp41'));
-  const body = cat(v.frames.map(f => f.data)), at = ftyp.length + moov(0).length + 8;   // 中身の前に目次を置く（送った先ですぐ再生できる）
-  return cat([ftyp, moov(at), u32(body.length + 8), str('mdat'), body]);
+  let p = ftyp.length + moov().length + 8;   // 中身の前に目次を置く（送った先ですぐ再生できる）
+  order.forEach(k => { k.at = p; p += k.data.length; });
+  const body = cat(order.map(k => k.data));
+  return cat([ftyp, moov(), u32(body.length + 8), str('mdat'), body]);
 }
 
 /* =====================================================================
@@ -248,7 +269,7 @@ const MATR = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 };
 const stopped = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
 const nap = ms => new Promise(r => setTimeout(r, ms));
 
-async function encode(sc, cv, job, onProgress) {
+async function encode(sc, cv, job, audio, onProgress) {
   if (typeof VideoEncoder !== 'function' || typeof VideoFrame !== 'function') return null;
   const ctx = cv.getContext('2d', { alpha: false }), total = Math.round(sc.end * FPS);
   for (const codec of CODECS) {
@@ -287,7 +308,7 @@ async function encode(sc, cv, job, onProgress) {
       if (bad) throw bad;
       if (job.stop) throw stopped();
       if (!avcC || frames.length !== total) throw new Error('incomplete');
-      return new Blob([mux({ w: W, h: H, fps: FPS, avcC, color, frames })], { type: 'video/mp4' });
+      return new Blob([mux({ w: W, h: H, fps: FPS, avcC, color, frames, audio })], { type: 'video/mp4' });
     } catch (e) {
       if (e && e.name === 'AbortError' && job.stop) throw e;      // それ以外は、次の形式で作り直す
     } finally { if (enc && enc.state !== 'closed') { try { enc.close(); } catch (e) { /* もう閉じている */ } } }
@@ -295,32 +316,41 @@ async function encode(sc, cv, job, onProgress) {
   return null;
 }
 // 再生しながら録る（WebCodecs がない端末用）
-function record(sc, cv, job, onProgress) {
-  const type = typeof MediaRecorder === 'function' && cv.captureStream ? ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) : null;
-  if (!type) return Promise.resolve(null);
-  return new Promise((res, rej) => {
-    const ctx = cv.getContext('2d', { alpha: false }), parts = [];
-    sc.draw(ctx, 0);
-    const stream = cv.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 7e6 });
-    rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
-    rec.onerror = () => { job.stop = true; rej(new Error('record')); };
-    rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (job.stop) rej(stopped()); else res(new Blob(parts, { type: type.split(';')[0] })); };
-    let from = 0;
-    const tick = now => {
-      if (!from) from = now;
-      const t = (now - from) / 1000;
-      if (job.stop || t >= sc.end) { if (rec.state !== 'inactive') rec.stop(); return; }
-      sc.draw(ctx, t); onProgress(t / sc.end); requestAnimationFrame(tick);
-    };
-    rec.start(); requestAnimationFrame(tick);
-  });
+async function record(sc, cv, job, onProgress) {
+  if (typeof MediaRecorder !== 'function' || !cv.captureStream) return null;
+  const au = await window.MJSound.tap(sc.track);
+  // 送った先で再生しやすい順（H.264 と AAC がいちばんよい）
+  const type = (au ? ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.640028,opus'] : ['video/mp4;codecs=avc1.640028']).concat('video/mp4', 'video/webm').find(m => MediaRecorder.isTypeSupported(m));
+  try {
+    if (!type) return null;
+    if (job.stop) throw stopped();
+    return await new Promise((res, rej) => {
+      const ctx = cv.getContext('2d', { alpha: false }), parts = [];
+      sc.draw(ctx, 0);
+      const stream = cv.captureStream(FPS); if (au) stream.addTrack(au.track);
+      const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 7e6, audioBitsPerSecond: 128000 });
+      rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+      rec.onerror = () => { job.stop = true; rej(new Error('record')); };
+      rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (job.stop) rej(stopped()); else res(new Blob(parts, { type: type.split(';')[0] })); };
+      let from = 0;
+      const tick = now => {
+        if (!from) { from = now; if (au) au.start(); }
+        const t = (now - from) / 1000;
+        if (job.stop || t >= sc.end) { if (rec.state !== 'inactive') rec.stop(); return; }
+        sc.draw(ctx, t); onProgress(t / sc.end); requestAnimationFrame(tick);
+      };
+      rec.start(); requestAnimationFrame(tick);
+    });
+  } finally { if (au) au.end(); }
 }
 async function make(o, cv, job, onProgress) {
   await K.load();
   if (job.stop) throw stopped();
   const sc = scene(o);
   cv.width = W; cv.height = H;
-  const blob = await encode(sc, cv, job, onProgress) || await record(sc, cv, job, onProgress);
+  let audio = null;
+  try { audio = readAac(await window.MJSound.raw(sc.track)); } catch (e) { audio = null; }   // 音を読めなくても、動画は作る
+  const blob = await encode(sc, cv, job, audio, onProgress) || await record(sc, cv, job, onProgress);
   if (!blob || !blob.size) throw new Error('unsupported');
   return blob;
 }
@@ -339,15 +369,15 @@ function pane(o, base, alt) {
     try { file = new File([blob], fname, { type: blob.type }); } catch (e) { file = null; }
     const canShare = K.canShare(file);
     const v = h('video.result-img', { src: url, 'aria-label': alt, controls: true, playsinline: true, width: W, height: H });
-    v.muted = true; v.loop = true;
+    v.muted = !window.MJSound.on();   // 音を出さない設定なら、ここでも鳴らさない（動画には入っている）
     clear(el); U.add(el, [
       h('div.img-wrap', null, v),
-      h('p.hint.center', null, canShare ? 'LINE などのアプリを選んで、そのまま送れます' : '保存してから、LINE などで送れます'),
+      h('p.hint.center', null, canShare ? '音つき。LINE などのアプリを選んで、そのまま送れます' : '音つき。保存してから、LINE などで送れます'),
       h('div.sheet-actions', null,
         canShare ? h('button.btn.primary', { type: 'button', onclick: () => K.share(file, '動画を保存') }, '動画を送る') : null,
         h('a.btn' + (canShare ? '' : '.primary'), { href: url, download: fname }, '動画を保存'), closeBtn())
     ]);
-    const p = v.play(); if (p && p.catch) p.catch(() => { /* 自動で再生できない端末では、再生ボタンを押す */ });
+    const p = v.play(); if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => { /* 自動で再生できない端末では、再生ボタンを押す */ }); });
   }
   function failed() {
     clear(el); U.add(el, [
@@ -376,5 +406,5 @@ function pane(o, base, alt) {
   return { el, start, pause() { const v = el.querySelector('video'); if (v) v.pause(); }, stop() { if (job) job.stop = true; job = null; drop(); } };
 }
 
-window.MJVideo = { pane, make, scene, mux, W, H, FPS };
+window.MJVideo = { pane, make, scene, mux, readAac, W, H, FPS };
 })();

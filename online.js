@@ -12,7 +12,7 @@
 const U = window.MJUI, R = window.NomiRoom;
 const { h, clear, PC, toast } = U;
 const $ = id => document.getElementById(id);
-const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SAVED = 'mj_guest_saved', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last', KEY_TBSEG = 'mj_guest_tb_seg', KEY_FACES = 'mj_faces';
+const KEY_MAIN = 'mahjong_v3', KEY_NAME = 'mj_online_name', KEY_SEAT = 'mj_online_seat', KEY_GUEST = 'mj_guest_room', KEY_AUTO = 'mj_guest_autosave', KEY_SAVED = 'mj_guest_saved', KEY_SEG = 'mj_guest_seg', KEY_LAST = 'mj_guest_last', KEY_TBSEG = 'mj_guest_tb_seg';
 const LEGACY_KEYS = ['mahjong_pNames', 'mahjong_archives', 'mahjong_app2_scores'];
 const CODE_RE = /MJ1~[A-Za-z0-9_-]{22}~[A-Za-z0-9_-]{20,120}/;
 const GUEST_RESUME_MS = 6 * 3600 * 1000;   // 開き直したとき、これより最近まで参加していたら、同じ卓につなぎ直す
@@ -33,18 +33,6 @@ const liveOps = new Map();                                       // 送って、
 const finSeen = new Set();
 const nm = i => displayName(model.names[i], i);
 const names4 = () => [0, 1, 2, 3].map(nm);
-// 顔は、ホストから届いたものを出す（いまの卓 → さっきの卓の順にさがす）
-U.setFaces((name, seat) => {
-  const hit = [model, lastModel].find(m => m && m.faces && displayName(m.names[seat], seat) === name);
-  return hit ? hit.faces[seat] : faceOf({}, name, seat);
-});
-// 自分の履歴に保存したとき: 顔も、まだない人の分だけ自分のアプリに入れる
-function saveFacesOf(m) {
-  try {
-    const mine = sanitizeFaces(JSON.parse(localStorage.getItem(KEY_FACES)));
-    if (mergeFaces(mine, modelFaces(m))) localStorage.setItem(KEY_FACES, JSON.stringify(mine));
-  } catch (e) { /* 顔がなくても、記録は残る */ }
-}
 const todayTitle = () => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()} の対局`; };
 
 try { myName = cleanName(localStorage.getItem(KEY_NAME) || ''); } catch (e) { /* 保存できなくても動く */ }
@@ -389,7 +377,6 @@ function saveToHistory(m, title) {
   if (!r.ok) return r;
   if (!r.added) return { ok: true, added: false };
   try { localStorage.setItem(KEY_MAIN, r.json); } catch (e) { return { ok: false, why: 'この端末に保存できませんでした' }; }
-  saveFacesOf(m);
   try { localStorage.setItem(KEY_SAVED, session.id); } catch (e) { /* 続きを入れかえられないだけ */ }
   return { ok: true, added: true, updated: r.updated };
 }

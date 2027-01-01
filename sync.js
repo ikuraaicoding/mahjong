@@ -67,14 +67,13 @@ function newModel(rule, names) {
 }
 
 /* ---------- 通信メッセージ（卓の記録） ----------
-   snap = { t:'snap', e, n, names[4], title, rule, g: [...], rules?: [...], f?: [顔の番号×4] }
-   f は logic.js の FACES の番号。送らない・知らない版があっても、点数には関係しない
+   snap = { t:'snap', e, n, names[4], title, rule, g: [...], rules?: [...] }
    g の1件:  [持ち点×4]                  → rule で計算（ふつうはこれだけ）
             { s:[持ち点×4], u:k }         → rules[k] で計算（途中でルールを変えた試合）
             { s:[持ち点×4], u:k, p:[pt×4] } → 端数・同点の決まり(round/tie)を使う試合。rules[k] で計算する。
                                             p は、round/tie を知らない古い版の参加者が、そのまま表示するためのもの
             { p:[pt×4], s?:[持ち点×4] }   → 持ち点が残っていない・ルールが分からない試合は、ptをそのまま */
-function sessionToSnap(session, rule, epoch, n, faces) {
+function sessionToSnap(session, rule, epoch, n) {
   const rules = [], g = [];
   session.games.forEach(x => {
     const sc = validScores(x.scores) ? x.scores.slice() : null;
@@ -95,7 +94,6 @@ function sessionToSnap(session, rule, epoch, n, faces) {
   });
   const snap = { t: 'snap', e: epoch, n, names: session.names.map(cleanName), title: cleanTitle(session.title), rule: cloneRuleSync(rule), g };
   if (rules.length) snap.rules = rules;
-  if (faces) snap.f = session.names.map((x, i) => FACES.indexOf(faceOf(faces, x, i)));
   return snap;
 }
 
@@ -136,10 +134,10 @@ function parseSnap(o) {
     if (!g) return null;
     games.push(g);
   }
-  const model = { names: o.names.map(cleanName), title: cleanTitle(o.title), rule, games };
-  // 顔は飾りなので、おかしくても卓の記録は受けとる
-  if (Array.isArray(o.f) && o.f.length === 4 && o.f.every(k => Number.isInteger(k) && k >= 0 && k < FACES.length)) model.faces = o.f.map(k => FACES[k]);
-  return { e: o.e, n: o.n, model };
+  return {
+    e: o.e, n: o.n,
+    model: { names: o.names.map(cleanName), title: cleanTitle(o.title), rule, games }
+  };
 }
 
 // 新しい snap を採用してよいか（古い・重複したものは捨てる）
@@ -220,13 +218,6 @@ function seatToMsg(s) {
   const m = { t: 'seat', id: s.id, w: s.tiles.map((t, k) => (seatRevealed(s.owner, k) ? t : '')), o: s.owner.slice(), st: s.st };
   if (s.perm) m.perm = s.perm.slice();
   return m;
-}
-
-// 卓のモデルの顔を、名前ごとの対応にする（名前のない人は入れない）
-function modelFaces(model) {
-  const o = {};
-  if (model && model.faces) model.names.forEach((n, i) => { if (nameKey(n)) o[nameKey(n)] = model.faces[i]; });
-  return sanitizeFaces(o);
 }
 
 function validPerm(p) {

@@ -613,43 +613,6 @@ test('自分から払うもの: 点棒を渡す・チョンボだけ', () => {
   eq(L1.riichi, [0, 3]);   // 受け渡しのあとも、リーチはそのまま
 });
 
-/* ---------- プレイヤーの顔 ---------- */
-test('顔: 席の順に決まり、同じ卓で重ならず、選んだ顔は変わらない', () => {
-  const m = L.sanitizeFaces({ 'さくら': 'owl', 'x': 'nazo', ' ': 'cat' });
-  eq(Object.keys(m), ['さくら']);
-  ok(L.assignFaces(m, ['けんじ', 'さくら', '', 'みお']));
-  eq([m['けんじ'], m['さくら'], m['みお'], Object.keys(m).length], ['rabbit', 'owl', 'tiger', 3]);
-  ok(!L.assignFaces(m, ['けんじ', 'さくら', 'みお']), '決まっている人は変えない');
-  eq(L.faceOf(m, ' サクラ', 2), 'cat');
-  eq(L.faceOf(m, 'P3'), 'cat');
-  ok(L.FACES.indexOf(L.faceOf(m, 'だれか')) >= 0);
-});
-test('顔: 人数が絵の数より多くても、同じ卓の4人は重ならない', () => {
-  const m = L.sanitizeFaces(null);
-  for (let t = 0; t < 12; t++) {
-    const names = [0, 1, 2, 3].map(i => `n${t}-${i}`);
-    L.assignFaces(m, names);
-    eq(new Set(names.map(n => m[n])).size, 4);
-  }
-  eq(L.FACES.length, L.FACE_NAMES.length);
-  L.FACES.forEach(f => ok(fs.existsSync(path.join(ROOT, 'img', `face-${f}.webp`)), f));
-});
-test('顔: 共有で届く。古い版や、おかしな値でも卓の記録は読める', () => {
-  const s = L.newSession(['さくら', '', 'みお', 'たくや']);
-  const snap = L.sessionToSnap(s, R1030, 1, 1, L.sanitizeFaces({ 'さくら': 'owl' }));
-  eq(snap.f, [8, 1, 2, 3]);
-  const m = L.parseSnap(snap).model;
-  eq(m.faces, ['owl', 'bear', 'cat', 'tiger']);
-  eq(Object.assign({}, L.modelFaces(m)), { 'さくら': 'owl', 'みお': 'cat', 'たくや': 'tiger' });
-  [undefined, 'x', [1, 2, 3], [0, 1, 2, 99], [0, 1, 2, '<b>']].forEach(f => {
-    const p = L.parseSnap(Object.assign({}, snap, { f }));
-    ok(p && p.model.faces === undefined);
-    eq(Object.keys(L.modelFaces(p.model)), []);
-  });
-  const mine = L.sanitizeFaces({ 'さくら': 'pig' });
-  ok(L.mergeFaces(mine, L.modelFaces(m)));
-  eq([mine['さくら'], mine['みお']], ['pig', 'cat'], '自分で選んだ顔は残す');
-});
 test('sw.js: 一覧のファイルがすべてあり、img の画像もすべて入っている', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const files = sw.slice(sw.indexOf('['), sw.indexOf(']')).match(/'\.\/[^']+'/g).map(x => x.slice(3, -1));

@@ -242,15 +242,14 @@ document.addEventListener('visibilitychange', () => { if (wakeWhy.size && docume
    順位ボード: 数字が先にカウントして変わり、ひと呼吸おいて行がゆっくり入れ替わる
 ===================================================================== */
 function Board(el) {
-  const rows = [], rank = [], pic = [], name = [], me = [], move = [], total = [], delta = [];
+  const rows = [], rank = [], name = [], me = [], move = [], total = [], delta = [];
   let shownTotals = [0, 0, 0, 0], shownOrder = [0, 1, 2, 3], timers = [];
   clear(el);
   for (let i = 0; i < 4; i++) {
     rank[i] = h('div.b-rank', null, String(i + 1));
-    pic[i] = face('', i);
     name[i] = h('span.b-name-text'); me[i] = h('span.b-me', { hidden: true }, 'あなた'); move[i] = h('span.b-move');
     total[i] = h('div.b-total', null, '0.0'); delta[i] = h('div.b-delta');
-    rows[i] = h('div.b-row', { style: { '--pc': PC[i] } }, rank[i], pic[i], h('div.b-name', null, name[i], me[i], move[i]), h('div.b-val', null, total[i], delta[i]));
+    rows[i] = h('div.b-row', { style: { '--pc': PC[i] } }, rank[i], h('div.b-name', null, name[i], me[i], move[i]), h('div.b-val', null, total[i], delta[i]));
     el.appendChild(rows[i]);
   }
   const orderOf = t => [0, 1, 2, 3].sort((a, b) => t[b] - t[a] || a - b);
@@ -273,8 +272,6 @@ function Board(el) {
     const totals = o.totals.slice(), order = orderOf(totals);
     for (let i = 0; i < 4; i++) {
       name[i].textContent = o.names[i];
-      const src = faceSrc(faceLookup(o.names[i], i));
-      if (pic[i].getAttribute('src') !== src) pic[i].setAttribute('src', src);
       rows[i].classList.toggle('me', o.me === i); me[i].hidden = o.me !== i;
       if (o.last) { delta[i].textContent = '前回 ' + fmtPt1(o.last[i]); delta[i].className = 'b-delta ' + cls(o.last[i]); }
       else { delta[i].textContent = ''; delta[i].className = 'b-delta'; }
@@ -307,15 +304,6 @@ function Board(el) {
   }
   return { render };
 }
-
-/* =====================================================================
-   プレイヤーの顔（動物の絵。logic.js の FACES）
-   だれがどの顔かは、画面ごとに setFaces で渡す（対局画面: 保存した顔、参加画面: ホストから届いた顔）
-===================================================================== */
-let faceLookup = (name, seat) => faceOf({}, name, seat);
-function setFaces(fn) { faceLookup = fn; }
-const faceSrc = id => 'img/face-' + id + '.webp';
-function face(name, seat) { return h('img.face', { src: faceSrc(faceLookup(name, seat)), alt: '', draggable: 'false' }); }
 
 /* =====================================================================
    ポイント推移グラフ
@@ -421,7 +409,7 @@ function standings(names, totals) {
   return h('div.standings', null, order.map(p => {
     const r = rankOf(totals, p);
     return h('div.sd-row', { class: r === 1 ? 'top' : null, style: { '--pc': PC[p] } },
-      h('span.sd-rk', null, String(r)), face(names[p], p), h('span.sd-nm', null, names[p]), h('b', { class: cls(totals[p]) }, fmtPt1(totals[p])));
+      h('span.sd-rk', null, String(r)), h('span.sd-nm', null, names[p]), h('b', { class: cls(totals[p]) }, fmtPt1(totals[p])));
   }));
 }
 
@@ -651,7 +639,7 @@ window.MJUI = {
   toast, hideToast, banner, hideBanner, bannerMsg,
   openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
-  setFaces, face, faceSrc, Board, chart, settle, gameLog, gameTable, standings,
+  Board, chart, settle, gameLog, gameTable, standings,
   EntrySheet, entryLabel, entryKey, keyFromEvent, Tabs, SeatUI
 };
 })();

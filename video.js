@@ -29,6 +29,52 @@ function bezier(x1, y1, x2, y2) {
 const OUT = bezier(0.16, 1, 0.3, 1), INOUT = bezier(0.76, 0, 0.24, 1), IN = bezier(0.7, 0, 0.84, 0), BLADE = bezier(0.65, 0.05, 0.3, 1);
 const lin = x => Math.min(1, Math.max(0, x));
 
+/* ---------- 描く道具（完全版の full.js でも使う） ---------- */
+const BLEED = 1400;   // 画面に出すときは 9:16 とはかぎらないので、地の色や帯は外側まで描いておく
+// 下からせり上がる文字（枠の外は見えない）。p: 0 = 下にかくれている 〜 1 = 出た、q: 0 〜 1 = 上へ消える
+function rise(ctx, s, x, y, px, font, color, p, align, q) {
+  if (p <= 0 || q >= 1) return;
+  const hgt = px * 1.32;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, y - px * 1.02, W, hgt); ctx.clip();
+  text(ctx, s, x, y + (1 - p) * hgt - (q || 0) * hgt, font, color, align);
+  ctx.restore();
+}
+function line(ctx, x, y, w, color, hh) { if (w > 0) { ctx.fillStyle = color; ctx.fillRect(x, y, w, hh || 2.5); } }
+// 上の見出し。英字と、右に日本語を2行まで
+function header(ctx, en, title, sub, p, lp) {
+  if (p <= 0) return;
+  rise(ctx, en, PAD - 2, 158, 84, `400 84px ${DISP}`, C.text, p);
+  ctx.font = `400 84px ${DISP}`;
+  const max = IW - ctx.measureText(en).width - 50;
+  ctx.font = `700 36px ${SANS}`;
+  rise(ctx, fit(ctx, title, max), W - PAD, sub ? 112 : 154, 36, `700 36px ${SANS}`, C.text, p, 'right');
+  if (sub) { ctx.font = `500 32px ${SANS}`; rise(ctx, fit(ctx, sub, max), W - PAD, 158, 32, `500 32px ${SANS}`, '#cfcabf', p, 'right'); }
+  line(ctx, PAD, 190, IW * lp, C.line);
+}
+function footer(ctx, a, more) {
+  if (a <= 0) return;
+  ctx.globalAlpha = a;
+  if (more) text(ctx, `ほか ${more} 人`, W - PAD, 1800, `500 33px ${SANS}`, C.text2, 'right');
+  text(ctx, '麻雀精算', PAD, 1862, `700 30px ${SANS}`, C.text3);
+  ctx.globalAlpha = 1;
+}
+// 画面を横切る金の帯。at に走り始めて、0.43 秒後に画面をおおう
+function blade(ctx, t, at) {
+  const one = (from, dur, color) => {
+    const p = lin((t - from) / dur); if (p <= 0 || p >= 1) return;
+    const w = W * 1.9, x = -0.45 * W + w * (-1.12 + 2.3 * BLADE(p)), y0 = -BLEED, y1 = H + BLEED, s = y => TAN * (H / 2 - y);
+    ctx.beginPath(); ctx.moveTo(x + s(y0), y0); ctx.lineTo(x + w + s(y0), y0); ctx.lineTo(x + w + s(y1), y1); ctx.lineTo(x + s(y1), y1); ctx.closePath();
+    ctx.fillStyle = color || metal(ctx, x, w); ctx.fill();
+  };
+  one(at, 0.95); one(at + 0.09, 0.92, '#0c0b0a');
+}
+function ground(ctx) { ctx.fillStyle = C.bg; ctx.fillRect(-BLEED, -BLEED, W + BLEED * 2, H + BLEED * 2); }
+function glow(ctx, a) {
+  const g = ctx.createRadialGradient(W / 2, 560, 0, W / 2, 560, 1000);
+  g.addColorStop(0, `rgba(220,183,102,${0.18 * a})`); g.addColorStop(1, 'rgba(220,183,102,0)');
+  ctx.fillStyle = g; ctx.fillRect(-BLEED, -BLEED, W + BLEED * 2, H + BLEED * 2);
+}
+
 /* ---------- 1コマを描く。o は show.js の gameOf / sessionOf / seasonOf の形 ---------- */
 function scene(o) {
   const champs = o.rows.filter(r => r.rank === 1), rest = o.rows.filter(r => r.rank !== 1);
@@ -58,16 +104,6 @@ function scene(o) {
     const top = 232 + Math.max(0, (restTop - 232 - blockH) / 2);
     L = { disp, bold, words, headPx, namePx, pt, ptPx, ptW, rowH, restTop, note, lineH, ptH, top };
   }
-  // 下からせり上がる文字（枠の外は見えない）。p: 0 = 下にかくれている 〜 1 = 出た、q: 0 〜 1 = 上へ消える
-  function rise(ctx, s, x, y, px, font, color, p, align, q) {
-    if (p <= 0 || q >= 1) return;
-    const hgt = px * 1.32;
-    ctx.save(); ctx.beginPath(); ctx.rect(0, y - px * 1.02, W, hgt); ctx.clip();
-    text(ctx, s, x, y + (1 - p) * hgt - (q || 0) * hgt, font, color, align);
-    ctx.restore();
-  }
-  function line(ctx, x, y, w, color, hh) { if (w > 0) { ctx.fillStyle = color; ctx.fillRect(x, y, w, hh || 2.5); } }
-
   function intro(ctx, t) {
     const q = IN(lin((t - T.off) / 0.4)); if (q >= 1) return;
     const lh = L.headPx * 0.87, n = L.words.length, y0 = H / 2 - (lh * n) / 2 - 20;
@@ -91,23 +127,10 @@ function scene(o) {
   }
   function back(ctx, t) {
     const a = lin((t - T.champ) / 0.6); if (a <= 0) return;
-    const g = ctx.createRadialGradient(W / 2, 560, 0, W / 2, 560, 1000);
-    g.addColorStop(0, `rgba(220,183,102,${0.18 * a})`); g.addColorStop(1, 'rgba(220,183,102,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    glow(ctx, a);
     const one = ctx.createLinearGradient(0, 220, 0, 1460);
     one.addColorStop(0, `rgba(226,190,112,${0.42 * a})`); one.addColorStop(0.5, `rgba(226,190,112,${0.13 * a})`); one.addColorStop(1, 'rgba(226,190,112,0)');
     text(ctx, '1', W + 10 + 190 * (1 - OUT(lin((t - T.champ) / 1.6))), 1550, `400 1900px ${DISP}`, one, 'right');
-  }
-  function header(ctx, t) {
-    const p = OUT(lin((t - T.list) / 0.75)); if (p <= 0) return;
-    rise(ctx, o.head, PAD - 2, 158, 84, `400 84px ${DISP}`, C.text, p);
-    ctx.font = `400 84px ${DISP}`;
-    const max = IW - ctx.measureText(o.head).width - 50;
-    ctx.font = `700 36px ${SANS}`;
-    const t1 = fit(ctx, o.title, max);
-    rise(ctx, t1, W - PAD, o.sub ? 112 : 154, 36, `700 36px ${SANS}`, C.text, p, 'right');
-    if (o.sub) { ctx.font = `500 32px ${SANS}`; rise(ctx, fit(ctx, o.sub, max), W - PAD, 158, 32, `500 32px ${SANS}`, '#cfcabf', p, 'right'); }
-    line(ctx, PAD, 190, IW * lin((t - T.list) / 0.4), C.line);
   }
   function row(ctx, r, i, t) {
     const d = t - T.rows[i]; if (d <= 0) return;
@@ -156,31 +179,18 @@ function scene(o) {
     rise(ctx, 'pt', x0 + ctx.measureText(now).width + 18, py, L.ptPx, L.disp(L.ptPx * 0.26), C.gold, pp);
     if (L.note) rise(ctx, L.note, PAD, y + L.ptH + 48, 39, `600 39px ${SANS}`, C.text2, OUT(lin((d - 0.35) / 0.75)));
   }
-  function blade(ctx, t) {
-    const one = (from, dur, color) => {
-      const p = lin((t - from) / dur); if (p <= 0 || p >= 1) return;
-      const w = W * 1.9, x = -0.45 * W + w * (-1.12 + 2.3 * BLADE(p)), s = TAN * H / 2;
-      ctx.beginPath(); ctx.moveTo(x + s, 0); ctx.lineTo(x + w + s, 0); ctx.lineTo(x + w - s, H); ctx.lineTo(x - s, H); ctx.closePath();
-      ctx.fillStyle = color || metal(ctx, x, w); ctx.fill();
-    };
-    one(T.blade, 0.95); one(T.blade + 0.09, 0.92, '#0c0b0a');
-  }
-  function draw(ctx, t) {
+  // 見出しのあと（順位の発表から1位まで）。full.js は、ここだけを使う
+  function body(ctx, t) {
     ctx.textBaseline = 'alphabetic';
     if (!L) layout(ctx);
-    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-    back(ctx, t); intro(ctx, t); header(ctx, t); champ(ctx, t);
+    back(ctx, t); header(ctx, o.head, o.title, o.sub, OUT(lin((t - T.list) / 0.75)), lin((t - T.list) / 0.4)); champ(ctx, t);
     shown.forEach((r, i) => row(ctx, r, i, t));
-    const f = lin((t - T.list) / 0.6);
-    if (f > 0) {
-      ctx.globalAlpha = f;
-      if (more) text(ctx, `ほか ${more} 人`, W - PAD, 1800, `500 33px ${SANS}`, C.text2, 'right');
-      text(ctx, '麻雀精算', PAD, 1862, `700 30px ${SANS}`, C.text3);
-      ctx.globalAlpha = 1;
-    }
-    blade(ctx, t);
+    footer(ctx, lin((t - T.list) / 0.6), more);
+    blade(ctx, t, T.blade);
   }
-  return { draw, end: T.end, T, track: T.track };
+  function open(ctx, t) { ctx.textBaseline = 'alphabetic'; if (!L) layout(ctx); intro(ctx, t); }
+  function draw(ctx, t) { ground(ctx); open(ctx, t); body(ctx, t); }
+  return { draw, open, body, end: T.end, T, track: T.track };
 }
 
 /* =====================================================================
@@ -346,7 +356,7 @@ async function record(sc, cv, job, onProgress) {
 async function make(o, cv, job, onProgress) {
   await K.load();
   if (job.stop) throw stopped();
-  const sc = scene(o);
+  const sc = o.race ? window.MJFull.scene(o) : scene(o);
   cv.width = W; cv.height = H;
   let audio = null;
   try { audio = readAac(await window.MJSound.raw(sc.track)); } catch (e) { audio = null; }   // 音を読めなくても、動画は作る
@@ -355,9 +365,21 @@ async function make(o, cv, job, onProgress) {
   return blob;
 }
 
-/* 送る画面の「動画」の中身。作っているあいだは、描いているコマをそのまま見せる。
-   返り値 { el, start(), stop() } */
-function pane(o, base, alt) {
+/* 送る画面の「動画」の中身。o: 簡易版 / full: 完全版（ないときは null）。返り値 { el, start(), pause(), stop() } */
+const KEY_KIND = 'mj_video_seg';
+function pane(o, base, alt, full) {
+  const a = single(o, base, alt);
+  if (!full) return a;
+  const b = single(full, base + '_full', alt + '（完全版）'), all = { simple: a, full: b };
+  let tabs = null;
+  const btn = (seg, label) => h('button', { type: 'button', role: 'tab', 'data-seg': seg, 'aria-controls': 'vid-' + seg }, label);
+  const nav = h('div.seg.vid-seg', { role: 'tablist', 'aria-label': '動画の種類' }, btn('simple', '簡易版（10秒）'), btn('full', `完全版（${Math.round(window.MJFull.scene(full).end)}秒）`));
+  Object.keys(all).forEach(k => { all[k].el.id = 'vid-' + k; all[k].el.setAttribute('role', 'tabpanel'); });
+  const show = k => { const other = k === 'full' ? a : b; other.cancel(); other.pause(); all[k].start(); };
+  return { el: h('div', null, nav, a.el, b.el), start() { if (tabs) show(tabs.get()); else tabs = U.Tabs(nav, KEY_KIND, show); }, pause() { a.pause(); b.pause(); }, stop() { a.stop(); b.stop(); } };
+}
+// 動画1本分。作っているあいだは、描いているコマをそのまま見せる
+function single(o, base, alt) {
   const el = h('div.vid-pane');
   let job = null, url = null;
   const drop = () => { if (url) { const u = url; url = null; setTimeout(() => URL.revokeObjectURL(u), 4000); } };
@@ -403,8 +425,8 @@ function pane(o, base, alt) {
     } catch (e) { if (!mine.stop || (e && e.name !== 'AbortError')) failed(); }
     finally { if (job === mine) job = null; }
   }
-  return { el, start, pause() { const v = el.querySelector('video'); if (v) v.pause(); }, stop() { if (job) job.stop = true; job = null; drop(); } };
+  return { el, start, cancel() { if (job) { job.stop = true; job = null; } }, pause() { const v = el.querySelector('video'); if (v) v.pause(); }, stop() { if (job) job.stop = true; job = null; drop(); } };
 }
 
-window.MJVideo = { pane, make, scene, mux, readAac, W, H, FPS };
+window.MJVideo = { pane, make, scene, mux, readAac, W, H, FPS, kit: { PAD, IW, OUT, INOUT, IN, lin, rise, line, header, footer, blade, ground, glow } };
 })();

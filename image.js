@@ -244,7 +244,7 @@ async function openResult(s) {
   const rules = s.games.map(g => g.rule).filter(Boolean);
   const rule = s.rule || rules[rules.length - 1] || null;
   const sub = [st.day, `${s.games.length}試合`, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
-  await openImage(() => draw({ head: 'FINAL RESULT', title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}`, `${s.title || '対局'} の結果の画像`, window.MJShow.sessionOf({ title: s.title, names, games: s.games }));
+  await openImage(() => draw({ head: 'FINAL RESULT', title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}`, `${s.title || '対局'} の結果の画像`, window.MJShow.sessionOf({ title: s.title, names, games: s.games }), window.MJFull.session({ title: s.title, names, games: s.games }));
 }
 /* 1試合だけの結果の画像。s は openResult と同じ / k: 何番目の試合か（0から） */
 async function openGame(s, k) {
@@ -259,7 +259,7 @@ async function openSeason(r, ended) {
   if (!r || !r.games) { U.toast('まだ試合がありません'); return; }
   const title = r.season.name;
   const sub = [ended ? '最終結果' : `途中経過（${stamp(Date.now()).day}）`, `${r.games}試合`, `${r.sessions.length}回の対局`].join(' ・ ');
-  await openImage(() => drawSeason({ title, sub, ended, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}`, `${title} の結果の画像`, window.MJShow.seasonOf(r, ended));
+  await openImage(() => drawSeason({ title, sub, ended, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}`, `${title} の結果の画像`, window.MJShow.seasonOf(r, ended), window.MJFull.season(r, ended));
 }
 // 端末の「共有」でファイルを送る（画像・動画で共通）
 function canShare(file) { try { return !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; } }
@@ -267,9 +267,9 @@ async function share(file, save) {
   try { await navigator.share({ files: [file] }); }
   catch (e) { if (!e || e.name !== 'AbortError') U.toast(`送れませんでした。「${save}」から送ってください`, 4000); }
 }
-// make() で描いた canvas を画像にして、送る・保存する画面を出す。show: 動画にするときの結果（show.js の形）
+// make() で描いた canvas を画像にして、送る・保存する画面を出す。show / full: 動画にするときの結果（簡易版と完全版。show.js の形）
 const KEY_SEND = 'mj_send_seg';
-async function openImage(make, base, alt, show) {
+async function openImage(make, base, alt, show, full) {
   let blob = null;
   try {
     await load();
@@ -280,7 +280,7 @@ async function openImage(make, base, alt, show) {
   const url = URL.createObjectURL(blob), fname = base + '.png';
   let file = null;
   try { file = new File([blob], fname, { type: 'image/png' }); } catch (e) { file = null; }
-  const can = canShare(file), video = window.MJVideo.pane(show, base, alt.replace('画像', '動画'));
+  const can = canShare(file), video = window.MJVideo.pane(show, base, alt.replace('画像', '動画'), full);
   video.el.id = 'send-video'; video.el.setAttribute('role', 'tabpanel');
   const tab = (seg, label) => h('button', { type: 'button', role: 'tab', 'data-seg': seg, 'aria-controls': 'send-' + seg }, label);
   const nav = h('div.seg', { role: 'tablist', 'aria-label': '送るもの' }, tab('image', '画像'), tab('video', '動画'));

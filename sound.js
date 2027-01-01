@@ -34,7 +34,7 @@ function unlock() {
   if (!on() || (unlocked && ctx.state !== 'interrupted')) return;
   const c = context(); if (!c) return;
   c.resume().then(() => { unlocked = true; idle(); }, () => { /* 次にさわったときに、またためす */ });
-  load('game').catch(() => { /* 鳴らすときに、また読む */ }); load('big').catch(() => { /* 同上 */ });
+  load('game').catch(() => { /* 鳴らすときに、また読む */ }); load('big').catch(() => { /* 同上 */ }); load('full').catch(() => { /* 同上 */ }); load('settle').catch(() => { /* 同上 */ });
 }
 ['pointerup', 'touchend', 'click', 'keydown'].forEach(t => document.addEventListener(t, unlock, { capture: true, passive: true }));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stop(); });
@@ -62,7 +62,7 @@ function begin(p, buf, from) {
   p.src.onended = () => { if (cur === p) cur = null; idle(); };
   p.src.start(0, Math.max(0, from));
 }
-/* 鳴らす。champ: 1位が出る時刻（秒）。jump() で、そこまで飛ばす */
+/* 鳴らす。champ: 1位が出る時刻（秒）。jump() で、そこまで飛ばす（秒を渡すと、その時刻まで） */
 function play(name, champ) {
   stop();
   if (!on() || !context()) return;
@@ -72,10 +72,10 @@ function play(name, champ) {
     p.buf = buf; begin(p, buf, p.base + (performance.now() - p.t0) / 1000);   // 読むのが遅れたら、その分だけ先から
   }).catch(() => { if (cur === p) cur = null; });
 }
-function jump() {
-  const p = cur; if (!p || p.base + (performance.now() - p.t0) / 1000 >= p.champ) return;
-  p.base = p.champ; p.t0 = performance.now();
-  if (p.buf) { fade(p, 0.04); begin(p, p.buf, p.champ); }
+function jump(sec) {
+  const p = cur, to = sec === undefined ? (p && p.champ) : sec; if (!p || p.base + (performance.now() - p.t0) / 1000 >= to) return;
+  p.base = to; p.t0 = performance.now();
+  if (p.buf) { fade(p, 0.04); begin(p, p.buf, to); }
 }
 function stop() { const p = cur; cur = null; if (p) { fade(p, 0.25); idle(); } }
 

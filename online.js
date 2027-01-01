@@ -28,7 +28,6 @@ let netState = { up: 0, total: 2 }, lastModel = null, touchT = null;
 let offline = false;   // ホストとつながっていないが、最後に受け取った記録を見ている
 let myName = '', mySeat = null;
 let input = { vals: ['', '', '', ''], active: 0, editingId: null, op: null }, sending = false, sendTimer = null;
-let liveEndAt = 0;   // 点棒モードの半荘が終わった時刻（結果はその画面で出るので、結果発表は出さない）
 let live = null, lastLive = { e: null, n: -1 }, liveKey = '', liveSeen = false;   // ホストの点棒モード（していなければ null）
 const liveOps = new Map();                                       // 送って、まだ返事のない入力（op → { timer, x }）
 const finSeen = new Set();
@@ -253,7 +252,6 @@ function onLive(o) {
   const key = JSON.stringify(L);
   if (key === liveKey) return;
   const was = live, seen = liveSeen;
-  if (was && !L) liveEndAt = Date.now();
   live = L; liveKey = key; liveSeen = true;
   renderLive(!!(was && L && was.id === L.id));
   renderEntry();
@@ -433,15 +431,10 @@ function onMsg(o) {
     const p = parseSnap(o);
     if (!p || !acceptSnap(lastSnap, p.e, p.n)) return;
     lastSnap = { e: p.e, n: p.n };
-    const before = sessionTotals(model).join(','), was = synced, old = model;
+    const before = sessionTotals(model).join(','), was = synced;
     model = p.model; synced = true;
     if (model.games.length) { lastModel = model; cacheSnap(o); }
-    // 1試合ふえたとき: 結果発表を出して、閉じたら総合順位が入れ替わるのを見せる
-    const n = model.games.length, anim = was && before !== sessionTotals(model).join(',');
-    if (was && inTable && !rejoining && !live && Date.now() - liveEndAt > 15000 && n === old.games.length + 1 && isContinuation(old, model, true) && MJShow.canAuto()) {
-      renderHeader(); renderLive(false); renderEntry(); renderPanes();
-      MJShow.game(model.games[n - 1], n, names4(), { ok: '総合順位へ', onClose: () => renderBoard(true) });
-    } else renderAll(anim);
+    renderAll(was && before !== sessionTotals(model).join(','));
   } else if (o.t === 'live') {
     onLive(o);
   } else if (o.t === 'tbend') {

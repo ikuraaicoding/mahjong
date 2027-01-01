@@ -286,13 +286,7 @@ function recordGame() {
   entry.close();   // シートを閉じて、順位が入れ替わるのを見せる
   if (added) window.scrollTo(0, 0);
   renderSub(); renderEntry(); renderPanes();
-  if (!added) renderBoard(true); else showNewGame(added);
-}
-// 試合を記録したあと: 結果発表を出して、閉じたら総合順位が入れ替わるのを見せる
-function showNewGame(then) {
-  const n = state.current.games.length, g = state.current.games[n - 1];
-  if (ui.screen !== 'play' || !MJShow.canAuto()) { then(); return; }
-  MJShow.game(g, n, names4(), { ok: '総合順位へ', onClose: then });
+  if (added) added(); else renderBoard(true);
 }
 function cancelEdit() { resetInput(); saveInput(); entry.close(); renderEntry(); }
 

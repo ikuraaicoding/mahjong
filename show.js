@@ -201,7 +201,7 @@ function choose(simple, full, more) {
 }
 const session = (s, more) => choose(sessionOf(s), window.MJFull.session(s), more);
 const season = (r, ended, more) => choose(seasonOf(r, ended), window.MJFull.season(r, ended), more);
-// 試合のあとに自動で出してよいか（ほかの画面をひらいている・見ていないときは、じゃましない）
+// 対局の終わりに自動で出してよいか（ほかの画面をひらいている・見ていないときは、じゃましない）
 function canAuto() { return auto() && !cur && !U.sheetKind() && document.visibilityState === 'visible'; }
 
 window.MJShow = { play, mount, still, game, session, season, final, gameOf, sessionOf, seasonOf, timelineOf, auto, canAuto, bindSwitch, get open() { return !!cur; } };

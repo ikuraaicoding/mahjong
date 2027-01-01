@@ -1,5 +1,6 @@
 /* 麻雀精算: 結果の画像（LINE などで送る用）
- * canvas に描いて PNG にする。画面と同じ「夜の卓: 黒 × 金」。外部のフォントや画像は使わない。
+ * canvas に描いて PNG にする。フェルトの卓に、牌とトロフィー（img フォルダ）。1位をいちばん大きく見せる。
+ * 画像や筆文字を読めなかったときも、色だけで描いて送れるようにする。
  * logic.js / ui.js が先に必要。
  */
 (function () {
@@ -17,6 +18,18 @@ const C = {
 const SANS = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif';
 const NUM = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", YuMincho, "Noto Serif JP", "Noto Serif CJK JP", serif';
+
+const BRUSH = '"MJBrush", ' + SERIF;
+const PANEL = 'rgba(6,14,10,0.78)';
+const IMGS = {};
+let loading = null;
+// 使う画像と筆文字を読んでおく（読めないものは、なしで描く）
+function load() {
+  const one = n => new Promise(res => { const i = new Image(); i.onload = () => { IMGS[n] = i; res(); }; i.onerror = () => { loading = null; res(); }; i.src = `img/${n}.webp`; });
+  if (!loading) loading = Promise.all(['felt', 'trophy', 'tile-man5', 'tile-hatsu', 'tile-chun'].map(one)
+    .concat(document.fonts && document.fonts.load ? document.fonts.load('60px "MJBrush"', '優勝首位一').catch(() => {}) : []));
+  return loading;
+}
 
 function rr(ctx, x, y, w, hh, r) {
   ctx.beginPath();
@@ -57,11 +70,18 @@ function frame(H, label, title, sub) {
   const ctx = cv.getContext('2d');
   ctx.textBaseline = 'alphabetic';
 
-  // 背景（上から金色がにじむ）
-  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-  const glow = ctx.createRadialGradient(W / 2, -260, 40, W / 2, -260, 1100);
-  glow.addColorStop(0, 'rgba(220,183,102,0.22)'); glow.addColorStop(1, 'rgba(220,183,102,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, Math.min(H, 900));
+  // 背景: フェルトの卓（ふちと下のほうを暗く）
+  ctx.fillStyle = IMGS.felt ? ctx.createPattern(IMGS.felt, 'repeat') : '#1d5c42'; ctx.fillRect(0, 0, W, H);
+  const dark = ctx.createRadialGradient(W / 2, HEAD_H + 150, 260, W / 2, HEAD_H + 150, Math.max(H, 1300) * 0.95);
+  dark.addColorStop(0, 'rgba(2,8,5,0.12)'); dark.addColorStop(1, 'rgba(2,8,5,0.9)');
+  ctx.fillStyle = dark; ctx.fillRect(0, 0, W, H);
+  // 右上に牌
+  [['tile-man5', 742, 128, -14], ['tile-hatsu', 858, 106, 4], ['tile-chun', 972, 134, 17]].forEach(([n, x, ty, deg]) => {
+    if (!IMGS[n]) return;
+    ctx.save(); ctx.translate(x, ty); ctx.rotate(deg * Math.PI / 180);
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 14;
+    ctx.drawImage(IMGS[n], -58, -77, 116, 155); ctx.restore();
+  });
 
   // 見出し
   let y = PAD;
@@ -72,7 +92,7 @@ function frame(H, label, title, sub) {
   text(ctx, label, PAD + 100, y + 68, `600 24px ${SANS}`, C.text2);
   y += 76 + 42;
   ctx.font = `800 54px ${SANS}`;
-  text(ctx, fit(ctx, title, IW), PAD, y + 46, `800 54px ${SANS}`, C.text);
+  text(ctx, fit(ctx, title, 590), PAD, y + 46, `800 54px ${SANS}`, C.text);
   y += 58;
   ctx.font = `500 26px ${SANS}`;
   text(ctx, fit(ctx, sub, IW), PAD, y + 30, `500 26px ${SANS}`, C.text2);
@@ -83,64 +103,88 @@ function sign(ctx, y) {
   text(ctx, '麻雀精算で記録', W / 2, y + 44, `600 22px ${SANS}`, C.text3, 'center');
 }
 
-/* o = { title, sub, names[4], games: [{ pts, ranks }] }
+/* 1位の大きな枠: 光の帯とトロフィー。label は筆文字（img/brush.woff2 にある字だけ）。返り値は枠の高さ */
+const HERO = 340;
+function hero(ctx, y, o) {
+  ctx.save();
+  rr(ctx, PAD, y, IW, HERO, 34); ctx.fillStyle = PANEL; ctx.fill(); ctx.clip();
+  const cx = PAD + 178, cy = y + HERO / 2;
+  const ray = ctx.createRadialGradient(cx, cy, 30, cx, cy, 860);
+  ray.addColorStop(0, 'rgba(242,205,120,0.5)'); ray.addColorStop(1, 'rgba(242,205,120,0)');
+  ctx.fillStyle = ray;
+  for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, 1000, a, a + Math.PI / 30); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+  rr(ctx, PAD + 1.5, y + 1.5, IW - 3, HERO - 3, 33); ctx.lineWidth = 3; ctx.strokeStyle = C.gold; ctx.stroke();
+  if (IMGS.trophy) ctx.drawImage(IMGS.trophy, cx - 122, cy - 122, 244, 244);
+  else text(ctx, '1', cx, cy + 50, `700 150px ${SERIF}`, C.gold, 'center');
+  const x = PAD + 340, max = W - PAD - 30 - x;
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+  text(ctx, o.label, x, y + 84, `400 62px ${BRUSH}`, '#ffd675');
+  ctx.font = `800 58px ${SANS}`;
+  text(ctx, fit(ctx, o.name, max), x, y + 158, `800 58px ${SANS}`, C.text);
+  const pt = fmtPt1(o.pt);
+  text(ctx, pt, x, y + 256, `800 96px ${NUM}`, C.goldHi);
+  const pw = ctx.measureText(pt).width;
+  text(ctx, 'pt', x + pw + 12, y + 256, `700 34px ${NUM}`, C.goldHi);
+  ctx.restore();
+  ctx.font = `600 25px ${SANS}`;
+  text(ctx, fit(ctx, o.note || '', max), x, y + 302, `600 25px ${SANS}`, C.text2);
+}
+/* 2位から下の1行。o = { rank, name, note, pt, color } */
+const ROW = 118, ROWG = 14;
+function rankRow(ctx, y, o) {
+  ctx.save();
+  rr(ctx, PAD, y, IW, ROW, 26); ctx.fillStyle = PANEL; ctx.fill();
+  if (o.color) { ctx.clip(); ctx.fillStyle = o.color; ctx.fillRect(PAD, y, 11, ROW); }
+  ctx.restore();
+  rr(ctx, PAD + 0.75, y + 0.75, IW - 1.5, ROW - 1.5, 26); ctx.lineWidth = 1.5; ctx.strokeStyle = C.border; ctx.stroke();
+  text(ctx, String(o.rank), PAD + 66, y + 77, `700 52px ${SERIF}`, C.text2, 'center');
+  const tx = W - PAD - 30, pt = fmtPt1(o.pt);
+  text(ctx, 'pt', tx, y + 76, `700 24px ${NUM}`, C.text2, 'right');
+  text(ctx, pt, tx - 34, y + 78, `800 54px ${NUM}`, ptColor(o.pt), 'right');
+  const nx = PAD + 118, nmax = tx - 34 - ctx.measureText(pt).width - 24 - nx;
+  ctx.font = `800 40px ${SANS}`;
+  text(ctx, fit(ctx, o.name, nmax), nx, y + (o.note ? 54 : 73), `800 40px ${SANS}`, C.text);
+  if (o.note) { ctx.font = `600 23px ${SANS}`; text(ctx, fit(ctx, o.note, nmax), nx, y + 92, `600 23px ${SANS}`, C.text2); }
+}
+// 1位（同点なら何人でも）を枠に、ほかを行に。list = [{ rank, name, note, pt, color }]（順位の順）。返り値は次の y
+function ranking(ctx, y, list, label) {
+  const top = list.filter(x => x.rank === 1), rest = list.filter(x => x.rank !== 1);
+  hero(ctx, y, { label, name: top.map(x => x.name).join('・'), pt: top[0].pt, note: top.length > 1 ? '同点' : top[0].note });
+  y += HERO + 18;
+  rest.forEach((x, k) => rankRow(ctx, y + k * (ROW + ROWG), x));
+  return y + Math.max(0, rest.length * (ROW + ROWG) - ROWG);
+}
+function rankingHeight(list) { const n = list.filter(x => x.rank !== 1).length; return HERO + 18 + Math.max(0, n * (ROW + ROWG) - ROWG); }
+
+/* o = { title, sub, names[4], games: [{ pts, ranks }], one: 1試合だけの結果（精算は出さない） }
    順位・推移・精算を1枚にまとめる */
 function draw(o) {
   const n = o.games.length;
   const totals = [0, 1, 2, 3].map(i => round1(o.games.reduce((a, g) => a + g.pts[i], 0)));
   const counts = [0, 1, 2, 3].map(i => [1, 2, 3, 4].map(r => o.games.filter(g => g.ranks[i] === r).length));
   const order = [0, 1, 2, 3].sort((a, b) => totals[b] - totals[a] || a - b);
+  const g0 = o.one ? o.games[0] : null;
+  const list = order.map(p => ({
+    rank: g0 ? g0.ranks[p] : rankOf(totals, p), name: o.names[p], pt: totals[p], color: C.p[p],
+    note: g0 ? (g0.scores ? fmtScore(g0.scores[p]) + '点' : '') : `${counts[p].join('-')}　平均${n ? (o.games.reduce((a, g) => a + g.ranks[p], 0) / n).toFixed(2) : '-'}位`
+  })).sort((a, b) => a.rank - b.rank);
   const transfers = calcTransfers([0, 1, 2, 3].map(i => ({ name: o.names[i], pt: totals[i] })));
-  const ROW = 146, ROWG = 16, CH = 330, TR = 94, TRG = 12;
+  const CH = 330, TR = 94, TRG = 12;
   const showChart = n >= 2;
-  let H = HEAD_H;                                 // 見出し・タイトル・説明
-  H += 4 * ROW + 3 * ROWG + 52;                   // 順位
+  let H = HEAD_H + rankingHeight(list) + 52;      // 見出しと順位
   if (showChart) H += 50 + CH + 52;               // 推移
-  H += 50 + (transfers.length ? transfers.length * (TR + TRG) - TRG : 70) + 40;   // 精算
+  if (!o.one) H += 50 + (transfers.length ? transfers.length * (TR + TRG) - TRG : 70) + 40;   // 精算
   H += FOOT_H;                                     // 下の署名
 
-  const f = frame(H, '対局の結果', o.title, o.sub), cv = f.cv, ctx = f.ctx;
-  let y = f.y;
-
-  // 順位
-  order.forEach((p, k) => {
-    const r = rankOf(totals, p), top = r === 1 && n > 0, ry = y + k * (ROW + ROWG);
-    ctx.save();
-    rr(ctx, PAD, ry, IW, ROW, 28); ctx.fillStyle = C.surface2; ctx.fill();
-    if (top) {
-      const g = ctx.createLinearGradient(PAD, 0, PAD + IW * 0.7, 0);
-      g.addColorStop(0, 'rgba(220,183,102,0.22)'); g.addColorStop(1, 'rgba(220,183,102,0)');
-      ctx.fillStyle = g; ctx.fill();
-    }
-    ctx.clip();
-    ctx.fillStyle = C.p[p]; ctx.fillRect(PAD, ry, 12, ROW);
-    ctx.restore();
-    rr(ctx, PAD + 0.75, ry + 0.75, IW - 1.5, ROW - 1.5, 28); ctx.lineWidth = 1.5; ctx.strokeStyle = top ? C.goldLine : C.border; ctx.stroke();
-    // 順位の札
-    const bx = PAD + 36, by = ry + (ROW - 84) / 2;
-    rr(ctx, bx, by, 84, 84, 20); ctx.fillStyle = top ? goldFill(ctx, by, 84) : C.surface3; ctx.fill();
-    text(ctx, String(r), bx + 42, by + 60, `700 52px ${SERIF}`, top ? C.goldInk : C.text, 'center');
-    // 点数（右）
-    const tx = W - PAD - 34;
-    text(ctx, 'pt', tx, ry + 90, `700 26px ${NUM}`, C.text2, 'right');
-    ctx.font = `800 64px ${NUM}`;
-    const tw = ctx.measureText(fmtPt1(totals[p])).width;
-    text(ctx, fmtPt1(totals[p]), tx - 36, ry + 92, `800 64px ${NUM}`, ptColor(totals[p]), 'right');
-    // 名前と順位の回数
-    const nx = bx + 84 + 30, nmax = tx - 36 - tw - 28 - nx;
-    ctx.font = `800 46px ${SANS}`;
-    text(ctx, fit(ctx, o.names[p], nmax), nx, ry + 66, `800 46px ${SANS}`, C.text);
-    ctx.font = `600 24px ${SANS}`;
-    const avg = n ? (o.games.reduce((a, g) => a + g.ranks[p], 0) / n).toFixed(2) : '-';
-    text(ctx, fit(ctx, `${counts[p].join('-')}　平均${avg}位`, nmax), nx, ry + 110, `600 24px ${SANS}`, C.text2);
-  });
-  y += 4 * ROW + 3 * ROWG + 52;
+  const f = frame(H, o.one ? '試合の結果' : '対局の結果', o.title, o.sub), cv = f.cv, ctx = f.ctx;
+  let y = ranking(ctx, f.y, list, o.one ? '一位' : '優勝') + 52;
 
   // ポイント推移
   if (showChart) {
     heading(ctx, y, 'ポイントの推移');
     y += 50;
-    rr(ctx, PAD, y, IW, CH, 28); ctx.fillStyle = C.surface; ctx.fill();
+    rr(ctx, PAD, y, IW, CH, 28); ctx.fillStyle = PANEL; ctx.fill();
     ctx.lineWidth = 1.5; ctx.strokeStyle = C.border; ctx.stroke();
     const series = [0, 1, 2, 3].map(i => { let a = 0; return [0].concat(o.games.map(g => (a = round1(a + g.pts[i])))); });
     let min = 0, max = 0;
@@ -174,6 +218,7 @@ function draw(o) {
     y += CH + 52;
   }
 
+  if (o.one) { sign(ctx, y); return cv; }
   // 精算
   heading(ctx, y, 'ポイントの精算');
   y += 50;
@@ -183,7 +228,7 @@ function draw(o) {
   } else {
     transfers.forEach((t, k) => {
       const ty = y + k * (TR + TRG);
-      rr(ctx, PAD, ty, IW, TR, 24); ctx.fillStyle = C.surface2; ctx.fill();
+      rr(ctx, PAD, ty, IW, TR, 24); ctx.fillStyle = PANEL; ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = C.border; ctx.stroke();
       const ax = W - PAD - 34;
       text(ctx, 'pt', ax, ty + 60, `700 24px ${NUM}`, C.text2, 'right');
@@ -207,39 +252,13 @@ function draw(o) {
 }
 
 /* シーズンの結果: 順位の一覧だけを1枚にする
-   o = { title, sub, stats: seasonResult の stats } */
+   o = { title, sub, ended, stats: seasonResult の stats } */
 const SEASON_MAX = 40;   // 画像が長くなりすぎないように
 function drawSeason(o) {
-  const list = o.stats.slice(0, SEASON_MAX), rest = o.stats.length - list.length;
-  const ROW = 124, GAP = 14;
-  const { cv, ctx, y } = frame(HEAD_H + list.length * (ROW + GAP) - GAP + (rest ? 60 : 0) + 52 + FOOT_H, 'シーズンの結果', o.title, o.sub);
-  list.forEach((s, k) => {
-    const top = s.rank === 1, ry = y + k * (ROW + GAP);
-    rr(ctx, PAD, ry, IW, ROW, 26); ctx.fillStyle = C.surface2; ctx.fill();
-    if (top) {
-      const g = ctx.createLinearGradient(PAD, 0, PAD + IW * 0.7, 0);
-      g.addColorStop(0, 'rgba(220,183,102,0.22)'); g.addColorStop(1, 'rgba(220,183,102,0)');
-      ctx.fillStyle = g; ctx.fill();
-    }
-    rr(ctx, PAD + 0.75, ry + 0.75, IW - 1.5, ROW - 1.5, 26); ctx.lineWidth = 1.5; ctx.strokeStyle = top ? C.goldLine : C.border; ctx.stroke();
-    // 順位の札
-    const bx = PAD + 26, by = ry + (ROW - 72) / 2;
-    rr(ctx, bx, by, 72, 72, 18); ctx.fillStyle = top ? goldFill(ctx, by, 72) : C.surface3; ctx.fill();
-    text(ctx, String(s.rank), bx + 36, by + 51, `700 42px ${SERIF}`, top ? C.goldInk : C.text, 'center');
-    // 点数（右）
-    const tx = W - PAD - 30, pt = fmtPt1(s.total);
-    text(ctx, 'pt', tx, ry + 78, `700 24px ${NUM}`, C.text2, 'right');
-    ctx.font = `800 54px ${NUM}`;
-    const tw = ctx.measureText(pt).width;
-    text(ctx, pt, tx - 34, ry + 80, `800 54px ${NUM}`, ptColor(s.total), 'right');
-    // 名前と、試合数・平均順位・順位の回数
-    const nx = bx + 72 + 26, nmax = tx - 34 - tw - 24 - nx;
-    ctx.font = `800 40px ${SANS}`;
-    text(ctx, fit(ctx, s.name, nmax), nx, ry + 56, `800 40px ${SANS}`, C.text);
-    ctx.font = `600 23px ${SANS}`;
-    text(ctx, fit(ctx, `${s.games}試合　平均${s.avgRank.toFixed(2)}位　${s.rankCounts.join('-')}`, nmax), nx, ry + 96, `600 23px ${SANS}`, C.text2);
-  });
-  let end = y + list.length * (ROW + GAP) - GAP;
+  const shown = o.stats.slice(0, SEASON_MAX), rest = o.stats.length - shown.length;
+  const list = shown.map(x => ({ rank: x.rank, name: x.name, pt: x.total, note: `${x.games}試合　平均${x.avgRank.toFixed(2)}位　${x.rankCounts.join('-')}` }));
+  const { cv, ctx, y } = frame(HEAD_H + rankingHeight(list) + (rest ? 60 : 0) + 52 + FOOT_H, 'シーズンの結果', o.title, o.sub);
+  let end = ranking(ctx, y, list, o.ended ? '優勝' : '首位');
   if (rest) { text(ctx, `ほか ${rest} 人`, W / 2, end + 46, `600 26px ${SANS}`, C.text2, 'center'); end += 60; }
   sign(ctx, end + 52);
   return cv;
@@ -261,17 +280,26 @@ async function openResult(s) {
   const sub = [st.day, `${s.games.length}試合`, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
   await openImage(() => draw({ title: s.title || '対局', sub, names, games: s.games }), `mahjong_${st.file}.png`, `${s.title || '対局'} の結果の画像`);
 }
+/* 1試合だけの結果の画像。s は openResult と同じ / k: 何番目の試合か（0から） */
+async function openGame(s, k) {
+  const g = s && s.games[k]; if (!g) return;
+  const names = [0, 1, 2, 3].map(i => displayName(s.names[i], i));
+  const st = stamp(g.at || s.time || Date.now()), rule = g.rule || s.rule;
+  const sub = [st.day, s.title, rule ? ruleLabel(rule) : ''].filter(Boolean).join(' ・ ');
+  await openImage(() => draw({ title: `第${k + 1}試合`, sub, names, games: [g], one: true }), `mahjong_${st.file}_${k + 1}.png`, `第${k + 1}試合の結果の画像`);
+}
 /* シーズンの結果の画像。r = seasonResult の結果 / ended: 終わったシーズンか */
 async function openSeason(r, ended) {
   if (!r || !r.games) { U.toast('まだ試合がありません'); return; }
   const title = r.season.name;
   const sub = [ended ? '最終結果' : `途中経過（${stamp(Date.now()).day}）`, `${r.games}試合`, `${r.sessions.length}回の対局`].join(' ・ ');
-  await openImage(() => drawSeason({ title, sub, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}.png`, `${title} の結果の画像`);
+  await openImage(() => drawSeason({ title, sub, ended, stats: r.stats }), `mahjong_season_${r.season.members ? stamp(Date.now()).file : r.season.id.slice(1)}.png`, `${title} の結果の画像`);
 }
 // make() で描いた canvas を画像にして、送る・保存する画面を出す
 async function openImage(make, fname, alt) {
   let blob = null;
   try {
+    await load();
     const cv = make();
     blob = await new Promise(res => cv.toBlob(res, 'image/png'));
   } catch (e) { blob = null; }
@@ -295,5 +323,5 @@ async function openImage(make, fname, alt) {
   ], () => setTimeout(() => URL.revokeObjectURL(url), 4000));
 }
 
-window.MJImage = { draw, openResult, openSeason };
+window.MJImage = { draw, openResult, openGame, openSeason };
 })();

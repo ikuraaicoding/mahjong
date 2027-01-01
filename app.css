@@ -1031,3 +1031,90 @@ body.seat-fill #toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
 @media (orientation: landscape) and (min-height: 370px) and (max-height: 560px) {
   .tb-side { position: sticky; top: 8px; }
 }
+
+/* =====================================================================
+   結果発表（show.js）。クラスが順に付いて進む: on-head → on-back → 行ごとの in → drum → on-champ → done
+===================================================================== */
+@font-face { font-family: "MJBrush"; src: url(img/brush.woff2) format("woff2"); font-display: block; }
+body.show-open { overflow: hidden; }
+.show { position: fixed; inset: 0; z-index: 150; overflow: hidden auto; outline: none; color: var(--text); background: radial-gradient(circle at 50% 36%, rgba(4,16,10,.18), rgba(2,7,5,.9) 78%), #1d5c42 url(img/felt.webp) 0 0/160px; animation: sw-open .28s ease both; }
+.show.out { opacity: 0; pointer-events: none; transition: opacity .2s; }
+@keyframes sw-open { from { opacity: 0; } }
+.sw-in { position: relative; display: flex; flex-direction: column; justify-content: center; gap: clamp(10px, 2.2vh, 20px); min-height: 100%; max-width: 440px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom)); text-align: center; }
+/* 光の帯・飛び散る牌・紙ふぶき */
+.sw-rays { position: fixed; left: 50%; top: 38%; width: 190vmax; height: 190vmax; margin: -95vmax 0 0 -95vmax; opacity: 0; background: repeating-conic-gradient(rgba(242,205,120,.2) 0 6deg, transparent 6deg 15deg); -webkit-mask: radial-gradient(circle, #000 4%, transparent 46%); mask: radial-gradient(circle, #000 4%, transparent 46%); transition: opacity .6s; pointer-events: none; }
+.show.on-champ .sw-rays { opacity: 1; animation: spin 70s linear infinite; }
+.sw-tiles { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.sw-tiles img { position: absolute; width: 50px; margin: -33px 0 0 -25px; border-radius: 6px; opacity: 0; box-shadow: 0 8px 14px rgba(0,0,0,.5); transform: translate(var(--dx), var(--dy)) rotate(-220deg) scale(.3); }
+.k-session .sw-tiles img, .k-season .sw-tiles img { width: 58px; }
+.show.on-champ .sw-tiles img { opacity: 1; transform: rotate(var(--r)); transition: transform .75s cubic-bezier(.15,.9,.3,1.15), opacity .15s; }
+.sw-conf { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.sw-conf i { position: absolute; top: -16px; width: 7px; height: 13px; border-radius: 1px; animation: sw-fall var(--t) cubic-bezier(.3,.3,.7,1) var(--d) both; }
+@keyframes sw-fall { from { transform: none; } 85% { opacity: 1; } to { opacity: 0; transform: translate(var(--x), 106vh) rotate(var(--r)) rotateX(var(--r)); } }
+.sw-flash { position: fixed; inset: 0; opacity: 0; background: radial-gradient(circle at 50% 38%, #fff8e0, rgba(255,226,150,.5) 40%, transparent 75%); pointer-events: none; }
+.show.on-champ .sw-flash { animation: sw-flash .55s ease-out both; }
+@keyframes sw-flash { from { opacity: .95; } to { opacity: 0; } }
+/* 見出し: 筆文字が、はんこのように落ちてくる */
+.sw-head { opacity: 0; }
+.show.on-head .sw-head { opacity: 1; }
+.sw-brush { font: 400 clamp(44px, 14.5vw, 64px)/1.1 "MJBrush", var(--serif); letter-spacing: .04em; color: #fff3cf; text-shadow: 0 3px 0 #7d1a16, 0 8px 18px rgba(0,0,0,.7); }
+.show.on-head .sw-brush { animation: sw-stamp .5s cubic-bezier(.2,.9,.3,1.2) both; }
+@keyframes sw-stamp { from { opacity: 0; transform: scale(2.6) rotate(-5deg); } 60% { opacity: 1; transform: scale(.95); } to { transform: none; } }
+.sw-title { margin-top: 6px; font-size: 18px; font-weight: 700; letter-spacing: .05em; line-height: 1.4; overflow-wrap: anywhere; }
+.sw-sub { font-size: 13px; color: var(--text-2); }
+.show.on-head .sw-title, .show.on-head .sw-sub { animation: sw-up .45s .3s var(--ease) both; }
+@keyframes sw-up { from { opacity: 0; transform: translateY(14px); } }
+/* 1位: 伏せた牌がふるえて、めくれる */
+.sw-champ { position: relative; display: grid; place-items: center; min-height: 190px; }
+.sw-champ > * { grid-area: 1 / 1; }
+.sw-back { width: 84px; border-radius: 10px; opacity: 0; box-shadow: 0 6px 0 -1px #e9dfc6, 0 16px 24px rgba(0,0,0,.55); }
+.show.on-back .sw-back { opacity: 1; animation: sw-drop .4s cubic-bezier(.3,1.5,.5,1) both; }
+@keyframes sw-drop { from { opacity: 0; transform: translateY(-60px) rotate(-8deg); } }
+.show.drum .sw-back { animation: sw-shake .11s linear infinite alternate; }
+@keyframes sw-shake { from { transform: rotate(-3deg) scale(1.05); } to { transform: rotate(3deg) scale(1.1); } }
+.show.on-champ .sw-back { opacity: 0; animation: sw-flip .16s ease-in both; }
+@keyframes sw-flip { from { opacity: 1; transform: scale(1.1); } to { opacity: 0; transform: scale(0, 1.25); } }
+.sw-win { max-width: 100%; visibility: hidden; }
+.show.on-champ .sw-win { visibility: visible; animation: sw-pop .6s .1s cubic-bezier(.2,1.3,.4,1) both; }
+@keyframes sw-pop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+.sw-cup { display: block; width: 62px; height: 62px; margin: 0 auto -4px; }
+.k-session .sw-cup, .k-season .sw-cup { width: clamp(72px, 13vh, 108px); height: clamp(72px, 13vh, 108px); }
+.sw-label { font: 400 42px/1.15 "MJBrush", var(--serif); color: #ffd675; text-shadow: 0 2px 10px #000; }
+.k-session .sw-label, .k-season .sw-label { font-size: 50px; }
+.sw-name { font-size: clamp(30px, 9vw, 40px); font-weight: 800; line-height: 1.25; letter-spacing: .03em; overflow-wrap: anywhere; text-shadow: 0 3px 14px rgba(0,0,0,.8); }
+.sw-name.long { font-size: 25px; }
+.sw-cpt { font: 800 clamp(44px, 13.5vw, 60px)/1.1 var(--num); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--gold-hi); text-shadow: 0 3px 16px rgba(0,0,0,.8); }
+.sw-cpt small { margin-left: 5px; font-size: 19px; letter-spacing: 0; }
+.sw-note { font-size: 14px; color: var(--text); text-shadow: 0 1px 6px #000; }
+/* 2位から下 */
+.sw-rest { display: grid; gap: 7px; }
+.sw-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 6px 16px 6px 14px; overflow: hidden; border-radius: 15px; background: rgba(7,15,11,.88); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); text-align: left; opacity: 0; }
+.sw-row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--pc); }
+.sw-row.in { opacity: 1; animation: sw-row .42s cubic-bezier(.2,1.1,.35,1) both; }
+@keyframes sw-row { from { opacity: 0; transform: translateX(70px) skewX(-8deg); } }
+.sw-no { flex: none; width: 24px; text-align: center; font: 700 22px/1 var(--serif); color: var(--text-2); }
+.sw-nm { flex: 1; min-width: 0; }
+.sw-nm b { display: block; font-size: 17px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-nm small { display: block; font-size: 12px; line-height: 1.4; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sw-pt { flex: none; font: 700 23px var(--num); font-variant-numeric: tabular-nums; }
+.sw-pt small { margin-left: 3px; font-size: 12px; color: var(--text-2); }
+.sw-more { font-size: 13px; color: var(--text-2); }
+.sw-acts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; visibility: hidden; }
+.sw-acts .btn { min-height: 50px; }
+.show.done .sw-acts { visibility: visible; animation: sw-up .35s var(--ease) both; }
+/* タップで飛ばしたとき: 出てくる動きだけを省く */
+.show.skip .sw-head *, .show.skip .sw-row, .show.skip .sw-win, .show.skip .sw-back, .show.skip .sw-flash { animation-duration: .01s !important; animation-delay: 0s !important; }
+.sn-show { margin-bottom: 10px; }
+@media (max-height: 640px) {
+  .sw-champ { min-height: 150px; }
+  .sw-row { min-height: 46px; padding-top: 3px; padding-bottom: 3px; }
+  .sw-brush { font-size: 42px; }
+  .k-session .sw-label, .k-season .sw-label { font-size: 38px; }
+}
+/* 横向き: 左に見出しと1位、右に2位から下 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .sw-in { display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "head rest" "champ rest" "champ acts"; align-content: center; column-gap: 28px; max-width: 860px; padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+  .sw-head { grid-area: head; } .sw-champ { grid-area: champ; } .sw-rest { grid-area: rest; align-self: center; } .sw-acts { grid-area: acts; }
+  .sw-cup, .k-session .sw-cup, .k-season .sw-cup { width: 54px; height: 54px; }
+  .sw-tiles img:nth-child(n+3) { display: none; }
+}

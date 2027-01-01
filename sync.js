@@ -183,9 +183,9 @@ function modelToSession(model, title, now) {
   });
 }
 
-// next は prev の続きか（同じメンバーで、prev の試合がそのまま先頭に並んでいる）
-function isContinuation(prev, next) {
-  return prev.games.length > 0 && prev.games.length < next.games.length &&
+// next は prev の続きか（同じメンバーで、prev の試合がそのまま先頭に並んでいる）。fromEmpty: まだ0試合だったときも続きとみる
+function isContinuation(prev, next, fromEmpty) {
+  return (fromEmpty || prev.games.length > 0) && prev.games.length < next.games.length &&
     sessionKey(prev) === sessionKey({ names: next.names, games: next.games.slice(0, prev.games.length) });
 }
 /* 麻雀精算アプリの保存データ(文字列)に、対局を1件追加する。同じ内容があれば追加しない

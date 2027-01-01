@@ -1,10 +1,10 @@
 // 更新を配るときは CACHE_VERSION を上げる
 const CACHE_VERSION = 'mj-v25';
 const FILES = [
-  './', './index.html', './app.js', './app.css', './ui.js', './image.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
+  './', './index.html', './app.js', './app.css', './ui.js', './image.js', './show.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
   './online.html', './online.js', './manifest.json', './icon-192.png', './icon-512.png',
   './lib/qrcode.js', './lib/jsQR.js',
-  './img/crown.webp', './img/felt.webp', './img/tile-back.webp', './img/tile-chun.webp', './img/tile-haku.webp', './img/tile-nan.webp', './img/tile-pei.webp', './img/tile-sha.webp', './img/tile-ton.webp', './img/trophy.webp'
+  './img/brush.woff2', './img/crown.webp', './img/felt.webp', './img/tile-back.webp', './img/tile-chun.webp', './img/tile-haku.webp', './img/tile-hatsu.webp', './img/tile-man5.webp', './img/tile-nan.webp', './img/tile-pei.webp', './img/tile-pin5.webp', './img/tile-sha.webp', './img/tile-sou5.webp', './img/tile-ton.webp', './img/trophy.webp'
 ];
 
 self.addEventListener('install', (e) => {

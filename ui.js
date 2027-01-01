@@ -637,7 +637,7 @@ function SeatUI(o) {
 window.MJUI = {
   h, add, clear, cls, PC, HEX, buzz,
   toast, hideToast, banner, hideBanner, bannerMsg,
-  openSheet, refillSheet, closeSheet, sheetKind, ask,
+  setModal, openSheet, refillSheet, closeSheet, sheetKind, ask,
   copyText, shareLink, drawQR, wake,
   Board, chart, settle, gameLog, gameTable, standings,
   EntrySheet, entryLabel, entryKey, keyFromEvent, Tabs, SeatUI

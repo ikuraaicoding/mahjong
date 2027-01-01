@@ -431,7 +431,7 @@ function openFinished(s) {
   const top = [0, 1, 2, 3].filter(i => rankOf(totals, i) === 1).map(i => names[i]).join('・');
   U.openSheet('finished', [
     h('div.fin-hero', null,
-      h('img.fin-trophy', { src: 'img/trophy.webp', alt: '' }),
+      h('div.fin-crown', { 'aria-hidden': 'true' }, '♛'),
       h('h3', null, 'おつかれさまでした'),
       h('p.fin-sub', null, `トップは ${top} さん`),
       h('p.fin-meta', null, `「${s.title}」・${s.games.length}試合を履歴に保存しました`)),

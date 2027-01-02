@@ -866,13 +866,11 @@ async function deleteSeason(id) {
   });
 }
 
-// ひとりのスタッツ（全画面。中身と演出は stats.js）
+// ひとりのスタッツ（全画面。中身と演出は stats.js）。はじめは、成績画面でえらんでいる期間で開く
 function openPlayer(key) {
-  const src = statsNow(), st = src.stats.find(x => x.key === key);
-  if (!st || !st.games) return;
   MJStats.open({
-    st, a: analyzePlayers(src.sessions).get(key), d: playerDetail(src.sessions, key), hs: tbPlayerStats(src.sessions, key),
-    range: rangeTitle(), date: t => fmtDate(t).slice(0, 10)
+    key, periods: playerPeriods(statsSessions(), state.seasons, key), id: ui.range === 'season' ? shownSeason().id : ui.range,
+    carry: $('stats-carry').checked ? state.carry : [], hands: tbPlayerStats, date: t => fmtDate(t).slice(0, 10)
   });
 }
 

@@ -682,17 +682,32 @@ function playerDetail(sessions, key) {
      close: { win, lose, rate, missTop: 僅差の2位, safeLast: 僅差でラスを逃れた3位 },
      scenes: { afterLast, afterTop, first, final } それぞれ { games, avgRank },
      with: 相手の nameKey → { games, avgRank, offGames, offRank }（同じ卓のとき と、いないとき）,
-     places: [{ id, label, value, avg: 仲間の平均, rank, of }] 仲間内の順位, type, traits } */
+     total: ptの合計,
+     places: [{ id, label, value, avg: 仲間の平均, rank, of }] 仲間内の順位, type, traits }
+   last を渡すと、ひとりずつ、新しいほうから last 試合だけを数える */
 const CLOSE_GAP = 3000, BIG_SCORE = 40000;
 const ANALYSIS_MIN = 10;    // これより少ない人には、タイプと仲間内の順位を出さない
 const ANALYSIS_ROUGH = 30;  // これより少ないうちは「参考」と添える
+const RECENT_GAMES = 30;    // 「直近」の試合数
 const CLOSE_MIN = 5;        // 接戦の勝率を仲間と比べるのに要る回数
 const RANK_SD = Math.sqrt(1.25);   // 4人の実力が同じときの、1試合の順位のばらつき
 
-function analyzePlayers(sessions) {
-  const map = new Map();
+// 名前ごとの、新しいほうから n 試合
+function recentGames(sessions, n) {
+  const keep = new Map();
+  chronological(sessions).reverse().forEach(s => {
+    const keys = new Set([0, 1, 2, 3].map(i => nameKey(displayName(s.names[i], i))));
+    for (let k = s.games.length - 1; k >= 0; k--) keys.forEach(key => {
+      if (!keep.has(key)) keep.set(key, new Set());
+      if (keep.get(key).size < n) keep.get(key).add(s.games[k]);
+    });
+  });
+  return keep;
+}
+function analyzePlayers(sessions, last) {
+  const map = new Map(), keep = last ? recentGames(sessions, last) : null;
   const ensure = (key, name) => {
-    if (!map.has(key)) map.set(key, { key, name, games: 0, rankSum: 0, top: 0, last: 0, scored: 0, scoreSum: 0, topN: 0, topSum: 0, lastN: 0, lastSum: 0, busts: 0, bigs: 0, win: 0, lose: 0, missTop: 0, safeLast: 0, scenes: {}, opp: new Map() });
+    if (!map.has(key)) map.set(key, { key, name, games: 0, total: 0, rankSum: 0, top: 0, last: 0, scored: 0, scoreSum: 0, topN: 0, topSum: 0, lastN: 0, lastSum: 0, busts: 0, bigs: 0, win: 0, lose: 0, missTop: 0, safeLast: 0, scenes: {}, opp: new Map() });
     return map.get(key);
   };
   const scene = (st, id, rank) => { const x = st.scenes[id] || (st.scenes[id] = { games: 0, sum: 0 }); x.games++; x.sum += rank; };
@@ -700,8 +715,9 @@ function analyzePlayers(sessions) {
     const names = [0, 1, 2, 3].map(i => displayName(s.names[i], i)), keys = names.map(nameKey), n = s.games.length;
     const closed = isNum(s.endedAt) || !!s.dateText;   // 進行中の対局には、まだ最終戦がない
     s.games.forEach((g, gi) => keys.forEach((key, i) => {
+      if (keep && !keep.get(key).has(g)) return;
       const st = ensure(key, names[i]), rank = g.ranks[i];
-      st.games++; st.rankSum += rank;
+      st.games++; st.rankSum += rank; st.total = round1(st.total + g.pts[i]);
       if (rank === 1) st.top++;
       if (rank === 4) st.last++;
       if (gi > 0) {
@@ -741,7 +757,7 @@ function analyzePlayers(sessions) {
     Object.keys(st.scenes).forEach(id => { scenes[id] = { games: st.scenes[id].games, avgRank: st.scenes[id].sum / st.scenes[id].games }; });
     st.opp.forEach((o, k) => { const off = st.games - o.games; withs.set(k, { games: o.games, avgRank: o.sum / o.games, offGames: off, offRank: div(st.rankSum - o.sum, off) }); });
     out.set(key, {
-      key, name: st.name, games: st.games, avgRank: st.rankSum / st.games, topRate: st.top / st.games, lastRate: st.last / st.games,
+      key, name: st.name, games: st.games, total: st.total, avgRank: st.rankSum / st.games, topRate: st.top / st.games, lastRate: st.last / st.games,
       scored: st.scored, avgScore: div(st.scoreSum, st.scored), topScore: div(st.topSum, st.topN), lastScore: div(st.lastSum, st.lastN), busts: st.busts, bigs: st.bigs,
       close: { win: st.win, lose: st.lose, rate: div(st.win, st.win + st.lose), missTop: st.missTop, safeLast: st.safeLast },
       scenes, with: withs, places: [], type: null, traits: []
@@ -798,6 +814,38 @@ function playerTraits(a) {
   out.sort((x, y) => y.z - x.z);
   if (a.scored >= ANALYSIS_ROUGH && a.busts === 0) out.unshift({ z: 9, label: 'トビなし', good: true });
   return out.slice(0, 3).map(x => ({ label: x.label, good: x.good }));
+}
+
+/* ---------- スタッツの期間 ----------
+   その人の試合がある期間だけを返す: [{ id, name, kind: 'recent' | 'season' | 'month' | 'all', season, ended, sessions }] */
+function playerPeriods(sessions, seasons, key, now) {
+  const count = list => list.reduce((a, s) => a + (s.names.some((n, i) => nameKey(displayName(n, i)) === key) ? s.games.length : 0), 0);
+  const out = [], put = (id, name, kind, list, more) => { if (count(list)) out.push(Object.assign({ id, name, kind, sessions: list }, more)); };
+  if (count(sessions) > RECENT_GAMES) put('recent', `直近${RECENT_GAMES}試合`, 'recent', sessions);
+  (seasons || []).concat(seasonYears(sessions).years.map(yearSeason)).forEach(sn =>
+    put(sn.id, sn.members ? sn.name : sn.from.slice(0, 4) + '年', 'season', seasonSessions(sessions, sn), { season: sn, ended: seasonEnded(sn, now) }));
+  put('month', '今月', 'month', sessionsInRange(sessions, monthBounds(now)));
+  put('all', '全期間', 'all', sessions);
+  return out;
+}
+/* ある期間の、ひとりのスタッツ。タイプは、いまの調子が出るように直近の試合で決める（終わったシーズンは、そのシーズン全部で）。
+   返り値 { st: calcStats の1人（rank つき）, a: 期間全体の分析, form: タイプを決めた試合の分析, d: playerDetail, sessions } */
+function playerView(p, carry, key) {
+  const a = analyzePlayers(p.sessions, p.kind === 'recent' ? RECENT_GAMES : 0);
+  let list = p.sessions, st;
+  if (p.kind === 'recent') {
+    const mine = recentGames(p.sessions, RECENT_GAMES).get(key);
+    list = p.sessions.map(s => Object.assign({}, s, { games: s.games.filter(g => mine.has(g)) })).filter(s => s.games.length);
+    st = calcStats(list).find(x => x.key === key);
+    const all = Array.from(a.values());
+    st.rank = rankOf(all.map(x => x.total), all.findIndex(x => x.key === key));
+  } else {
+    const stats = p.season ? seasonResult(p.sessions, p.season).stats : calcStats(p.sessions, p.kind === 'all' ? carry : []), totals = stats.map(x => x.total);
+    stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
+    st = stats.find(x => x.key === key);
+  }
+  const form = p.kind === 'recent' || p.ended ? a : analyzePlayers(p.sessions, RECENT_GAMES);
+  return { st, a: a.get(key), form: form.get(key), d: playerDetail(list, key), sessions: list };
 }
 
 /* ---------- 表計算ソフト用（CSV） ----------

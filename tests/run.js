@@ -299,6 +299,26 @@ test('analyzePlayers: タイプと仲間内の順位', () => {
   eq(L.playerType({ games: 100, topRate: 0.35, lastRate: 0.33 }).name, '一発型');
   eq(L.playerType({ games: 10, topRate: 0.3, lastRate: 0.3 }).name, 'バランス型');
 });
+const WIN = [45200, 31000, 18800, 5000], LOSE = [5000, 31000, 18800, 45200];
+const rep = (n, row) => Array.from({ length: n }, () => row);
+test('直近: ひとりずつ、新しいほうから数える（場面の数え方は変わらない）', () => {
+  const old = mkSession('o', FOUR, rep(25, LOSE), R1030, day(2025, 3, 1)), cur = mkSession('n', FOUR, rep(20, WIN), R1030, day(2026, 3, 1)), key = L.nameKey('タロウ');
+  const a = L.analyzePlayers([cur, old], 30).get(key);      // 並び順によらず、日時で新しいほうから
+  eq([a.games, Math.round(a.topRate * 30), Math.round(a.lastRate * 30)], [30, 20, 10]);
+  eq([a.scenes.first.games, a.scenes.final.games], [1, 2]);   // 30試合の切れ目は、1試合目に数えない
+});
+test('スタッツの期間: その人の試合があるものだけ。タイプは直近で、終わったシーズンは全体で決める', () => {
+  const old = mkSession('o', FOUR, rep(40, LOSE), R1030, day(2025, 3, 1)), cur = mkSession('n', FOUR, rep(35, WIN), R1030, day(2026, 3, 1)), key = L.nameKey('タロウ'), now = day(2026, 4, 1);
+  const sn = L.sanitizeSeason({ id: 'sn1', name: '春リーグ', members: FOUR, from: '2026-01-01', to: '2026-03-31' }), none = L.sanitizeSeason({ id: 'sn2', name: '別の卓', members: ['A', 'B', 'C', 'D'], from: '', to: '' });
+  const ps = L.playerPeriods([cur, old], [sn, none], key, now), view = id => L.playerView(ps.find(p => p.id === id), [{ name: 'タロウ', pt: 10, games: 1 }], key);
+  eq(ps.map(p => [p.id, p.name]), [['recent', '直近30試合'], ['sn1', '春リーグ'], ['y2026', '2026年'], ['y2025', '2025年'], ['all', '全期間']]);
+  const all = view('all'), rec = view('recent'), spring = view('sn1');
+  eq([all.st.games, all.st.carryPt, all.a.games, all.form.games, all.form.type.name], [75, 10, 75, 30, '王者型']);
+  eq([rec.st.games, rec.st.total, rec.st.rank, rec.d.games.length, rec.a.games], [30, 1956, 1, 30, 30]);
+  eq([spring.st.games, spring.st.carryPt, spring.form.games], [35, 0, 35]);
+  eq(view('y2025').form.type.name, '苦戦中');
+  eq(L.playerPeriods([S1], [], key, now).map(p => p.id), ['y2026', 'all']);
+});
 test('buildCsv: BOM・ヘッダ・数式にならない', () => {
   const s = Object.assign({}, S1, { title: '=HYPERLINK("x")', names: ['+タロウ', 'ハナコ', 'ジロウ', 'サクラ'] });
   const csv = L.buildCsv([s], t => 'T' + t);

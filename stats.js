@@ -1,5 +1,6 @@
 /* 麻雀精算: ひとりのスタッツ（成績画面で名前を押すと開く、全画面の演出つきの成績）
  * 金の帯が横切る → 名前・合計pt・雀風のタイプ。下へスクロールすると、見えたところから順に数字とグラフが動いて出る。
+ * 上のタブで期間（直近・シーズンごと・今月・全期間）を切り替えられる。
  * 出だしの途中でタップすると、すぐ全部出る。「動きを減らす」設定の端末では、はじめから全部出す。
  * 動きは CSS の transition（app.css の .ps-）。ここでは数字を動かし、クラスを付け、音（sound.js の se）を鳴らす。
  * logic.js / ui.js / sound.js / show.js が先に必要。
@@ -14,9 +15,13 @@ const score = v => fmtScore(Math.round(v / 100) * 100);
 const widthOf = t => Array.from(t).reduce((a, c) => a + (/[ -~｡-ﾟ]/.test(c) ? 0.6 : 1), 0);
 const DIST = ['#f3dc9f', '#b89a4e', '#6b7385', '#c0574f'];
 
-/* m = { st: calcStats の1人, a: analyzePlayers の1人, d: playerDetail, hs: tbPlayerStats, range: 期間の名前, date(ms): 日付の文字 } */
-function open(m) {
-  const { st, a, d, hs } = m, still = Show.still();
+/* m = { key, periods: playerPeriods の結果, id: はじめに見せる期間, carry: 繰越, hands: tbPlayerStats, date(ms): 日付の文字 }
+   again: 期間を切り替えたとき（帯は出さず、すぐ見せる） */
+function open(m, again) {
+  const period = m.periods.find(p => p.id === m.id) || m.periods[m.periods.length - 1];
+  if (!period) return;
+  const view = playerView(period, m.carry, m.key), { st, a, form, d } = view, hs = m.hands ? m.hands(view.sessions, m.key) : null, still = Show.still();
+  const go = id => { if (id !== period.id) open(Object.assign({}, m, { id }), true); };
   let timers = [], raf = 0, done = false, lastSe = 0, watch = null;
   const t0 = Date.now(), nums = [], secs = [];
   const at = (ms, fn) => timers.push(setTimeout(fn, ms));
@@ -59,20 +64,22 @@ function open(m) {
 
   /* ---- 1枚目 ---- */
   const pt = num(st.total, fmtPt1);
-  const typed = a && a.type;
+  const typed = form.type, part = st.games > form.games;   // part: 期間の一部（直近）だけでタイプを決めた
+  const basis = `${form.games < ANALYSIS_ROUGH ? '参考 ・ ' : ''}${period.ended ? `全${form.games}試合` : `直近${form.games}試合`}で判定`;
+  const now = (v, fmt) => (part ? `直近 ${fmt(v)}` : null);
   const hero = h('div.sw-champ.ps-hero', { style: { '--n': Math.max(4.6, widthOf(st.name)).toFixed(1) } },
-    h('div.ps-range', null, `${m.range} ・ ${st.games}試合`),
+    h('div.ps-range', null, period.kind === 'recent' ? period.name : `${period.name} ・ ${st.games}試合`),
     h('div.sw-name', null, Array.from(st.name).map((c, k) => h('span.sw-m', null, h('span', { style: { '--k': k } }, c === ' ' ? '\u00a0' : c)))),
     h('div.sw-cpt', { class: st.total < 0 ? 'neg' : null }, h('span.sw-m', null, h('span', null, h('b', null, pt), h('small', null, 'pt')))),
     st.carryPt ? h('div.ps-carry', null, `繰越 ${fmtPt1(st.carryPt)} を含む`) : null,
     h('div.ps-type', null,
       typed ? [
-        h('div.ps-stamp', null, h('b', null, a.type.name), a.games < ANALYSIS_ROUGH ? h('small', null, `参考 ・ まだ${a.games}試合`) : null),
-        h('p', null, a.type.note),
-        a.traits.length ? h('div.ps-traits', null, a.traits.map((t, k) => h('span', Object.assign(delay(k), { class: t.good ? 'good' : null }), t.label))) : null
+        h('div.ps-stamp', null, h('b', null, form.type.name), h('small', null, basis)),
+        h('p', null, form.type.note),
+        form.traits.length ? h('div.ps-traits', null, form.traits.map((t, k) => h('span', Object.assign(delay(k), { class: t.good ? 'good' : null }), t.label))) : null
       ] : h('p', null, `雀風のタイプと仲間内の比較は、${ANALYSIS_MIN}試合から出ます（あと${ANALYSIS_MIN - st.games}試合）。`)),
     h('div.ps-figs.ps-main', null,
-      fig('平均順位', num(st.avgRank, fix2, 4)), fig('トップ率', num(st.topRate, pct)), fig('ラス率', num(st.lastRate, pct, 1))),
+      fig('平均順位', num(st.avgRank, fix2, 4), now(form.avgRank, fix2)), fig('トップ率', num(st.topRate, pct), now(form.topRate, pct)), fig('ラス率', num(st.lastRate, pct, 1), now(form.lastRate, pct))),
     h('div.ps-down', { 'aria-hidden': 'true' }, h('span', null, 'SCROLL'), h('i')));
 
   /* ---- 仲間内の比較 ---- */
@@ -98,6 +105,16 @@ function open(m) {
   const race = sec('RACE', 'ポイントの推移', 0, h('div.ps-graph', null, graph),
     h('div.ps-sub', null, `最近の${recent.length}試合（右が新しい）`),
     h('div.ps-recent', { role: 'list' }, recent.map((g, k) => h('span.rk', Object.assign(delay(k), { role: 'listitem', class: 'r' + g.rank, 'aria-label': `${g.rank}位 ${fmtPt1(g.pt)}ポイント` }), String(g.rank)))));
+
+  /* ---- シーズンごと（押すと、そのシーズンに切り替わる） ---- */
+  const seasonsOf = m.periods.filter(p => p.kind === 'season');
+  const seasons = seasonsOf.length > 1 ? sec('SEASONS', 'シーズンごとの成績', Math.min(5, seasonsOf.length),
+    h('div.ps-seasons', null, seasonsOf.map((p, k) => {
+      const v = p === period ? view : playerView(p, [], m.key);
+      return h('button.ps-season', Object.assign(delay(Math.min(k, 8)), { type: 'button', class: p === period ? 'on' : null, 'aria-current': p === period ? 'true' : null, onclick: () => go(p.id) }),
+        h('b', null, p.name), h('strong', { class: cls(v.st.total) || null }, num(v.st.total, fmtPt1)),
+        h('small', null, `${v.st.games}試合 ・ 平均${fix2(v.st.avgRank)}位 ・ トップ${pct(v.st.topRate)}`), h('span', null, v.form.type ? v.form.type.name : '-'));
+    }))) : null;
 
   /* ---- 持ち点 ---- */
   const top = a && a.scored ? Math.max(50000, a.topScore || 0) : 1;
@@ -153,10 +170,12 @@ function open(m) {
     d.topStreak > 1 ? fig('連続トップ', times(d.topStreak)) : null, fig('対局の回数', times(st.sessionCount))));
 
   const closeBtn = h('button.ps-x', { type: 'button', 'aria-label': 'とじる', onclick: () => frame.close() }, '×');
-  const root = h('div.show.ps', { role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': `${st.name}さんのスタッツ。${m.range}、合計${fmtPt1(st.total)}ポイント` },
+  const tabs = m.periods.length > 1 ? h('div.ps-tabs', { role: 'group', 'aria-label': '期間' }, m.periods.map(p =>
+    h('button', { type: 'button', class: p === period ? 'on' : null, 'aria-pressed': p === period ? 'true' : 'false', onclick: () => go(p.id) }, p.name))) : null;
+  const root = h('div.show.ps', { class: again ? 'again' : null,  role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': `${st.name}さんのスタッツ。${period.name}、合計${fmtPt1(st.total)}ポイント` },
     h('div.sw-bg', { 'aria-hidden': 'true' }, h('i.sw-one', null, String(st.rank)), h('i.sw-beam')),
-    h('div.ps-bar-top', null, h('div.sw-h', { 'aria-hidden': 'true' }, 'PLAYER STATS'), closeBtn),
-    h('div.ps-in', null, hero, power, result, race, points, clutch, scene, rivals, hands, records,
+    h('div.ps-bar-top', null, h('div.sw-h', { 'aria-hidden': 'true' }, 'PLAYER STATS'), closeBtn, tabs),
+    h('div.ps-in', null, hero, power, result, race, seasons, points, clutch, scene, rivals, hands, records,
       h('button.sw-btn.main.ps-end', { type: 'button', onclick: () => frame.close() }, 'とじる')),
     h('div.sw-blade', { 'aria-hidden': 'true' }, h('i'), h('i')));
 
@@ -191,12 +210,15 @@ function open(m) {
     key(e) { if (e.key === 'Escape') { e.preventDefault(); frame.close(); } },
     onClose() { timers.forEach(clearTimeout); cancelAnimationFrame(raf); raf = 0; if (watch) watch.disconnect(); Snd.seClose(); }
   });
+  const tab = tabs && tabs.querySelector('.on');
+  if (tab) { tabs.scrollLeft = tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; if (again) tab.focus({ preventScroll: true }); }
   if (still) { root.classList.add('skip', 'on-champ', 'on-type', 'on-main'); ready(); return; }
-  at(30, () => { root.classList.add('on-blade'); se('sweep'); });
-  at(460, () => { root.classList.add('on-champ'); se('hit'); roll(hero.querySelector('.sw-cpt')); U.buzz(); });
-  at(1250, () => { root.classList.add('on-type'); if (typed) { se('stamp'); U.buzz(); a.traits.forEach((t, k) => at(260 + k * 90, () => se('pop', k + 2))); } });
-  at(1650, () => { root.classList.add('on-main'); roll(hero, 90); if (st.rank === 1) se('shine'); });
-  at(1900, ready);
+  const T = again ? [60, 420, 700, 900] : [460, 1250, 1650, 1900];
+  if (again) at(30, () => se('rise')); else at(30, () => { root.classList.add('on-blade'); se('sweep'); });
+  at(T[0], () => { root.classList.add('on-champ'); se('hit'); roll(hero.querySelector('.sw-cpt')); U.buzz(); });
+  at(T[1], () => { root.classList.add('on-type'); if (typed) { se('stamp'); U.buzz(); form.traits.forEach((t, k) => at(260 + k * 90, () => se('pop', k + 2))); } });
+  at(T[2], () => { root.classList.add('on-main'); roll(hero, 90); if (st.rank === 1) se('shine'); });
+  at(T[3], ready);
 }
 
 /* 仲間内の比較のレーダー。金 = 本人 / 点線 = 仲間の平均。外ほどよい。

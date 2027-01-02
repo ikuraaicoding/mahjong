@@ -675,6 +675,179 @@ function playerDetail(sessions, key) {
   return { games, series, sessions: sess, opponents, topStreak, best, worst };
 }
 
+/* ---------- ひとりひとりの分析 ----------
+   試合ごとの持ち点と順位だけから出す（点棒モードの局の記録は使わない）。
+   返り値: nameKey → { key, name, games, avgRank, topRate, lastRate,
+     scored: 持ち点の残っている試合数, avgScore, topScore / lastScore: トップ・ラスのときの平均（なければ null）, busts: トビ（0点未満）, bigs: 4万点以上,
+     close: { win, lose, rate, missTop: 僅差の2位, safeLast: 僅差でラスを逃れた3位 },
+     scenes: { afterLast, afterTop, first, final } それぞれ { games, avgRank },
+     with: 相手の nameKey → { games, avgRank, offGames, offRank }（同じ卓のとき と、いないとき）,
+     total: ptの合計,
+     places: [{ id, label, value, avg: 仲間の平均, rank, of }] 仲間内の順位, type, traits }
+   last を渡すと、ひとりずつ、新しいほうから last 試合だけを数える */
+const CLOSE_GAP = 3000, BIG_SCORE = 40000;
+const ANALYSIS_MIN = 10;    // これより少ない人には、タイプと仲間内の順位を出さない
+const ANALYSIS_ROUGH = 30;  // これより少ないうちは「参考」と添える
+const RECENT_GAMES = 30;    // 「直近」の試合数
+const CLOSE_MIN = 5;        // 接戦の勝率を仲間と比べるのに要る回数
+const RANK_SD = Math.sqrt(1.25);   // 4人の実力が同じときの、1試合の順位のばらつき
+
+// 名前ごとの、新しいほうから n 試合
+function recentGames(sessions, n) {
+  const keep = new Map();
+  chronological(sessions).reverse().forEach(s => {
+    const keys = new Set([0, 1, 2, 3].map(i => nameKey(displayName(s.names[i], i))));
+    for (let k = s.games.length - 1; k >= 0; k--) keys.forEach(key => {
+      if (!keep.has(key)) keep.set(key, new Set());
+      if (keep.get(key).size < n) keep.get(key).add(s.games[k]);
+    });
+  });
+  return keep;
+}
+function analyzePlayers(sessions, last) {
+  const map = new Map(), keep = last ? recentGames(sessions, last) : null;
+  const ensure = (key, name) => {
+    if (!map.has(key)) map.set(key, { key, name, games: 0, total: 0, rankSum: 0, top: 0, last: 0, scored: 0, scoreSum: 0, topN: 0, topSum: 0, lastN: 0, lastSum: 0, busts: 0, bigs: 0, win: 0, lose: 0, missTop: 0, safeLast: 0, scenes: {}, opp: new Map() });
+    return map.get(key);
+  };
+  const scene = (st, id, rank) => { const x = st.scenes[id] || (st.scenes[id] = { games: 0, sum: 0 }); x.games++; x.sum += rank; };
+  sessions.forEach(s => {
+    const names = [0, 1, 2, 3].map(i => displayName(s.names[i], i)), keys = names.map(nameKey), n = s.games.length;
+    const closed = isNum(s.endedAt) || !!s.dateText;   // 進行中の対局には、まだ最終戦がない
+    s.games.forEach((g, gi) => keys.forEach((key, i) => {
+      if (keep && !keep.get(key).has(g)) return;
+      const st = ensure(key, names[i]), rank = g.ranks[i];
+      st.games++; st.rankSum += rank; st.total = round1(st.total + g.pts[i]);
+      if (rank === 1) st.top++;
+      if (rank === 4) st.last++;
+      if (gi > 0) {
+        const prev = s.games[gi - 1].ranks[i];
+        if (prev === 4) scene(st, 'afterLast', rank);
+        if (prev === 1) scene(st, 'afterTop', rank);
+      }
+      if (n > 1 && gi === 0) scene(st, 'first', rank);
+      if (n > 1 && gi === n - 1 && closed) scene(st, 'final', rank);
+      new Set(keys).forEach(k => {
+        if (k === key) return;
+        const o = st.opp.get(k) || { games: 0, sum: 0 };
+        o.games++; o.sum += rank; st.opp.set(k, o);
+      });
+      if (!g.scores) return;
+      const sc = g.scores[i];
+      st.scored++; st.scoreSum += sc;
+      if (rank === 1) { st.topN++; st.topSum += sc; }
+      if (rank === 4) { st.lastN++; st.lastSum += sc; }
+      if (sc < 0) st.busts++;
+      if (sc >= BIG_SCORE) st.bigs++;
+      let nearTop = false, nearLast = false;
+      for (let j = 0; j < 4; j++) {
+        if (j === i || g.ranks[j] === rank || Math.abs(g.scores[j] - sc) > CLOSE_GAP) continue;   // 同順位は、勝ち負けなし
+        if (rank < g.ranks[j]) st.win++; else st.lose++;
+        if (g.ranks[j] === 1) nearTop = true;
+        if (g.ranks[j] === 4) nearLast = true;
+      }
+      if (rank === 2 && nearTop) st.missTop++;
+      if (rank === 3 && nearLast) st.safeLast++;
+    }));
+  });
+  const div = (a, b) => (b ? a / b : null);
+  const out = new Map();
+  map.forEach((st, key) => {
+    const scenes = {}, withs = new Map();
+    Object.keys(st.scenes).forEach(id => { scenes[id] = { games: st.scenes[id].games, avgRank: st.scenes[id].sum / st.scenes[id].games }; });
+    st.opp.forEach((o, k) => { const off = st.games - o.games; withs.set(k, { games: o.games, avgRank: o.sum / o.games, offGames: off, offRank: div(st.rankSum - o.sum, off) }); });
+    out.set(key, {
+      key, name: st.name, games: st.games, total: st.total, avgRank: st.rankSum / st.games, topRate: st.top / st.games, lastRate: st.last / st.games,
+      scored: st.scored, avgScore: div(st.scoreSum, st.scored), topScore: div(st.topSum, st.topN), lastScore: div(st.lastSum, st.lastN), busts: st.busts, bigs: st.bigs,
+      close: { win: st.win, lose: st.lose, rate: div(st.win, st.win + st.lose), missTop: st.missTop, safeLast: st.safeLast },
+      scenes, with: withs, places: [], type: null, traits: []
+    });
+  });
+  const all = Array.from(out.values()).filter(a => a.games >= ANALYSIS_MIN);
+  // 仲間内の順位。low: 小さいほうが上 / has: 比べられるだけの試合がある人
+  const scoredOk = a => a.scored >= ANALYSIS_MIN;
+  const items = [
+    { id: 'avgRank', label: '平均順位', low: true, get: a => a.avgRank },
+    { id: 'topRate', label: 'トップ率', get: a => a.topRate },
+    { id: 'lastRate', label: 'ラス率の低さ', low: true, get: a => a.lastRate },
+    { id: 'avgScore', label: '平均の持ち点', has: scoredOk, get: a => a.avgScore },
+    { id: 'bustRate', label: 'トビ率の低さ', low: true, has: scoredOk, get: a => a.busts / a.scored },
+    { id: 'close', label: '接戦の勝率', has: a => a.close.win + a.close.lose >= CLOSE_MIN, get: a => a.close.rate }
+  ];
+  items.forEach(it => {
+    const list = all.filter(it.has || (() => true));
+    if (list.length < 2) return;
+    const avg = list.reduce((x, a) => x + it.get(a), 0) / list.length;
+    list.forEach(a => {
+      const v = it.get(a), better = list.filter(b => (it.low ? v - it.get(b) : it.get(b) - v) > 1e-9).length;
+      a.places.push({ id: it.id, label: it.label, value: v, avg, rank: better + 1, of: list.length });
+    });
+  });
+  all.forEach(a => { a.type = playerType(a); a.traits = playerTraits(a); });
+  return out;
+}
+// 雀風のタイプ。トップとラスの回数が、25% からどれだけ離れているかで決める。
+// 試合が少ないほど偶然で離れるので、そのぶんを割り引いて見る（z が 0.8 をこえたら「多い・少ない」とする）
+function playerType(a) {
+  const z = r => (r - 0.25) / Math.sqrt(0.1875 / a.games), side = v => (v > 0.8 ? 1 : (v < -0.8 ? -1 : 0));
+  const t = side(z(a.topRate)), l = side(z(a.lastRate));
+  const T = (name, note) => ({ name, note });
+  if (t > 0 && l < 0) return T('王者型', 'トップが多く、ラスは少ない。いちばん強い形です。');
+  if (t > 0 && l > 0) return T('一発型', 'トップかラスか。勝つときも負けるときもはっきりしています。');
+  if (t > 0) return T('トップ型', 'トップを取る力があります。');
+  if (t < 0 && l < 0) return T('堅実型', 'トップは少なめでも、ラスを引かず2着・3着にまとめます。');
+  if (l < 0) return T('ラス回避型', 'ラスを引かないのが持ち味です。');
+  if (t < 0 && l > 0) return T('苦戦中', 'トップが遠く、ラスが多めです。まずはラスを減らすところから。');
+  if (l > 0) return T('ラス多め型', 'トップは平均なみ。ラスを減らせば順位が上がります。');
+  if (t < 0) return T('あと一歩型', 'ラスは平均なみ。2着・3着からトップへのひと押しがカギです。');
+  return T('バランス型', 'トップもラスも平均なみで、かたよりがありません。');
+}
+// 目立つところ（多くて3つ、はっきりしている順）。good: よいほうの特徴か
+function playerTraits(a) {
+  const out = [], put = (z, good, bad) => { if (z >= 1 && good) out.push({ z, label: good, good: true }); else if (z <= -1 && bad) out.push({ z: -z, label: bad, good: false }); };
+  const c = a.close.win + a.close.lose;
+  if (c >= CLOSE_MIN) put((a.close.rate - 0.5) / Math.sqrt(0.25 / c), '接戦に強い', '接戦は苦手');
+  const sc = (id, good, bad) => { const x = a.scenes[id]; if (x && x.games >= 5) put((a.avgRank - x.avgRank) / (RANK_SD / Math.sqrt(x.games)), good, bad); };
+  sc('afterLast', 'ラスのあとに強い', 'ラスを引きずりやすい');
+  sc('first', '出だしがいい', 'スロースターター');
+  sc('final', '最終戦に強い', '最終戦は苦手');
+  out.sort((x, y) => y.z - x.z);
+  if (a.scored >= ANALYSIS_ROUGH && a.busts === 0) out.unshift({ z: 9, label: 'トビなし', good: true });
+  return out.slice(0, 3).map(x => ({ label: x.label, good: x.good }));
+}
+
+/* ---------- スタッツの期間 ----------
+   その人の試合がある期間だけを返す: [{ id, name, kind: 'recent' | 'season' | 'month' | 'all', season, ended, sessions }] */
+function playerPeriods(sessions, seasons, key, now) {
+  const count = list => list.reduce((a, s) => a + (s.names.some((n, i) => nameKey(displayName(n, i)) === key) ? s.games.length : 0), 0);
+  const out = [], put = (id, name, kind, list, more) => { if (count(list)) out.push(Object.assign({ id, name, kind, sessions: list }, more)); };
+  if (count(sessions) > RECENT_GAMES) put('recent', `直近${RECENT_GAMES}試合`, 'recent', sessions);
+  (seasons || []).concat(seasonYears(sessions).years.map(yearSeason)).forEach(sn =>
+    put(sn.id, sn.members ? sn.name : sn.from.slice(0, 4) + '年', 'season', seasonSessions(sessions, sn), { season: sn, ended: seasonEnded(sn, now) }));
+  put('month', '今月', 'month', sessionsInRange(sessions, monthBounds(now)));
+  put('all', '全期間', 'all', sessions);
+  return out;
+}
+/* ある期間の、ひとりのスタッツ。タイプは、いまの調子が出るように直近の試合で決める（終わったシーズンは、そのシーズン全部で）。
+   返り値 { st: calcStats の1人（rank つき）, a: 期間全体の分析, form: タイプを決めた試合の分析, d: playerDetail, sessions } */
+function playerView(p, carry, key) {
+  const a = analyzePlayers(p.sessions, p.kind === 'recent' ? RECENT_GAMES : 0);
+  let list = p.sessions, st;
+  if (p.kind === 'recent') {
+    const mine = recentGames(p.sessions, RECENT_GAMES).get(key);
+    list = p.sessions.map(s => Object.assign({}, s, { games: s.games.filter(g => mine.has(g)) })).filter(s => s.games.length);
+    st = calcStats(list).find(x => x.key === key);
+    const all = Array.from(a.values());
+    st.rank = rankOf(all.map(x => x.total), all.findIndex(x => x.key === key));
+  } else {
+    const stats = p.season ? seasonResult(p.sessions, p.season).stats : calcStats(p.sessions, p.kind === 'all' ? carry : []), totals = stats.map(x => x.total);
+    stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
+    st = stats.find(x => x.key === key);
+  }
+  const form = p.kind === 'recent' || p.ended ? a : analyzePlayers(p.sessions, RECENT_GAMES);
+  return { st, a: a.get(key), form: form.get(key), d: playerDetail(list, key), sessions: list };
+}
+
 /* ---------- 表計算ソフト用（CSV） ----------
    1行 = 1試合。fmtTime(ms) で日時の文字にする。Excel で文字化けしないよう BOM を付ける */
 function csvCell(v, text) {

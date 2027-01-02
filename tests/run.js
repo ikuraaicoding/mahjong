@@ -263,6 +263,62 @@ test('playerDetail: 推移と対戦成績', () => {
   eq(d.topStreak, 2);
   eq(d.best.id, 's2');
 });
+const AN = (rows, over) => L.analyzePlayers([Object.assign(mkSession('an', FOUR, rows, R1030, T0), over || {})]);
+test('analyzePlayers: 持ち点・トビ・接戦', () => {
+  const m = AN([[41000, 39000, 21000, -1000], [24000, 26000, 24500, 25500]]);
+  const taro = m.get(L.nameKey('タロウ')), hana = m.get(L.nameKey('ハナコ')), jiro = m.get(L.nameKey('ジロウ')), saku = m.get(L.nameKey('サクラ'));
+  eq([taro.avgScore, taro.topScore, taro.lastScore, taro.bigs, taro.busts], [32500, 41000, 24000, 1, 0]);
+  eq([saku.busts, saku.lastScore, saku.topScore], [1, -1000, null]);
+  eq(taro.close, { win: 1, lose: 3, rate: 0.25, missTop: 0, safeLast: 0 });
+  eq([hana.close.win, hana.close.lose, hana.close.missTop], [3, 1, 1]);
+  eq(jiro.close.safeLast, 1);
+  eq(saku.close.missTop, 1);
+  ok(taro.type === null && taro.places.length === 0, '少ないうちはタイプを出さない');
+});
+test('analyzePlayers: 同点は接戦に数えず、持ち点のない試合は順位だけ数える', () => {
+  const taro = L.analyzePlayers([S2]).get(L.nameKey('タロウ'));
+  eq([taro.close.win, taro.close.lose, taro.close.rate], [0, 0, null]);
+  const s = Object.assign({}, S1, { games: S1.games.map((g, i) => (i ? g : Object.assign({}, g, { scores: null }))) });
+  const a = L.analyzePlayers([s]).get(L.nameKey('タロウ'));
+  eq([a.games, a.scored, a.avgScore], [2, 1, 12000]);
+});
+test('analyzePlayers: 場面ごと（進行中の対局に最終戦はない）と、同卓のとき・いないとき', () => {
+  const rows = [[5000, 31000, 18800, 45200], [45200, 31000, 18800, 5000], [31000, 45200, 18800, 5000]], key = L.nameKey('タロウ');
+  eq(AN(rows).get(key).scenes, { first: { games: 1, avgRank: 4 }, afterLast: { games: 1, avgRank: 1 }, afterTop: { games: 1, avgRank: 2 }, final: { games: 1, avgRank: 2 } });
+  ok(!AN(rows, { endedAt: null }).get(key).scenes.final);
+  const w = L.analyzePlayers([S1, S2]).get(key).with;
+  eq(w.get(L.nameKey('ジロウ')), { games: 2, avgRank: 2.5, offGames: 1, offRank: 1 });
+  eq(w.get(L.nameKey('ハナコ')).offRank, null);
+});
+test('analyzePlayers: タイプと仲間内の順位', () => {
+  const m = AN(Array.from({ length: 12 }, () => [45200, 31000, 18800, 5000]));
+  eq(FOUR.map(n => m.get(L.nameKey(n)).type.name), ['王者型', '堅実型', '堅実型', '苦戦中']);
+  const p = m.get(L.nameKey('ハナコ')).places;
+  eq(p.map(x => [x.id, x.rank, x.of]), [['avgRank', 2, 4], ['topRate', 2, 4], ['lastRate', 1, 4], ['avgScore', 2, 4], ['bustRate', 1, 4]]);
+  eq(L.playerType({ games: 100, topRate: 0.25, lastRate: 0.26 }).name, 'バランス型');
+  eq(L.playerType({ games: 100, topRate: 0.35, lastRate: 0.33 }).name, '一発型');
+  eq(L.playerType({ games: 10, topRate: 0.3, lastRate: 0.3 }).name, 'バランス型');
+});
+const WIN = [45200, 31000, 18800, 5000], LOSE = [5000, 31000, 18800, 45200];
+const rep = (n, row) => Array.from({ length: n }, () => row);
+test('直近: ひとりずつ、新しいほうから数える（場面の数え方は変わらない）', () => {
+  const old = mkSession('o', FOUR, rep(25, LOSE), R1030, day(2025, 3, 1)), cur = mkSession('n', FOUR, rep(20, WIN), R1030, day(2026, 3, 1)), key = L.nameKey('タロウ');
+  const a = L.analyzePlayers([cur, old], 30).get(key);      // 並び順によらず、日時で新しいほうから
+  eq([a.games, Math.round(a.topRate * 30), Math.round(a.lastRate * 30)], [30, 20, 10]);
+  eq([a.scenes.first.games, a.scenes.final.games], [1, 2]);   // 30試合の切れ目は、1試合目に数えない
+});
+test('スタッツの期間: その人の試合があるものだけ。タイプは直近で、終わったシーズンは全体で決める', () => {
+  const old = mkSession('o', FOUR, rep(40, LOSE), R1030, day(2025, 3, 1)), cur = mkSession('n', FOUR, rep(35, WIN), R1030, day(2026, 3, 1)), key = L.nameKey('タロウ'), now = day(2026, 4, 1);
+  const sn = L.sanitizeSeason({ id: 'sn1', name: '春リーグ', members: FOUR, from: '2026-01-01', to: '2026-03-31' }), none = L.sanitizeSeason({ id: 'sn2', name: '別の卓', members: ['A', 'B', 'C', 'D'], from: '', to: '' });
+  const ps = L.playerPeriods([cur, old], [sn, none], key, now), view = id => L.playerView(ps.find(p => p.id === id), [{ name: 'タロウ', pt: 10, games: 1 }], key);
+  eq(ps.map(p => [p.id, p.name]), [['recent', '直近30試合'], ['sn1', '春リーグ'], ['y2026', '2026年'], ['y2025', '2025年'], ['all', '全期間']]);
+  const all = view('all'), rec = view('recent'), spring = view('sn1');
+  eq([all.st.games, all.st.carryPt, all.a.games, all.form.games, all.form.type.name], [75, 10, 75, 30, '王者型']);
+  eq([rec.st.games, rec.st.total, rec.st.rank, rec.d.games.length, rec.a.games], [30, 1956, 1, 30, 30]);
+  eq([spring.st.games, spring.st.carryPt, spring.form.games], [35, 0, 35]);
+  eq(view('y2025').form.type.name, '苦戦中');
+  eq(L.playerPeriods([S1], [], key, now).map(p => p.id), ['y2026', 'all']);
+});
 test('buildCsv: BOM・ヘッダ・数式にならない', () => {
   const s = Object.assign({}, S1, { title: '=HYPERLINK("x")', names: ['+タロウ', 'ハナコ', 'ジロウ', 'サクラ'] });
   const csv = L.buildCsv([s], t => 'T' + t);

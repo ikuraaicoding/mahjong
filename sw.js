@@ -1,7 +1,7 @@
 // 更新を配るときは CACHE_VERSION を上げる
-const CACHE_VERSION = 'mj-v30';
+const CACHE_VERSION = 'mj-v31';
 const FILES = [
-  './', './index.html', './app.js', './app.css', './ui.js', './image.js', './sound.js', './show.js', './video.js', './full.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
+  './', './index.html', './app.js', './app.css', './ui.js', './image.js', './sound.js', './show.js', './stats.js', './video.js', './full.js', './logic.js', './sync.js', './hand.js', './tenbou.js', './room.js', './mqtt.js',
   './online.html', './online.js', './manifest.json', './icon-192.png', './icon-512.png',
   './lib/qrcode.js', './lib/jsQR.js',
   './snd/big.m4a', './snd/full.m4a', './snd/game.m4a', './snd/settle.m4a',

@@ -681,7 +681,6 @@ async function resumeSession(id) {
 /* =========================================
    成績（名前ごとの累計）
 ========================================= */
-const DIST = ['#f3dc9f', '#b89a4e', '#5b6270', '#b04f48'];
 const pct = v => Math.round(v * 100) + '%';
 const RANGE_NAME = { all: '全期間', season: 'シーズン', month: '今月' };
 const statsSessions = () => state.archives.concat($('stats-cur').checked ? [state.current] : []);
@@ -706,12 +705,6 @@ function statsNow() {
   const stats = calcStats(sessions, (!range && $('stats-carry').checked) ? state.carry : []), totals = stats.map(x => x.total);
   stats.forEach((x, i) => { x.rank = rankOf(totals, i); });
   return { season: null, sessions, stats, games: sessions.reduce((a, s) => a + s.games.length, 0) };
-}
-function distBar(counts, games) {
-  return [
-    h('div.dist', { role: 'img', 'aria-label': `順位の分布: ${counts.map((c, k) => `${k + 1}位${c}回`).join('、')}` }, counts.map((c, k) => h('i', { style: { width: (c / games * 100).toFixed(1) + '%', background: DIST[k] } }))),
-    h('div.dist-legend', null, counts.map((c, k) => h('div', null, h('i', { style: { background: DIST[k] } }), `${k + 1}位 `, h('b', null, String(c)))))
-  ];
 }
 function renderStats() {
   document.querySelectorAll('#stats-range [data-range]').forEach(b => {
@@ -873,69 +866,12 @@ async function deleteSeason(id) {
   });
 }
 
-// ひとりの成績のくわしい内容（推移・最近の試合・相手ごとの対戦成績）
+// ひとりのスタッツ（全画面。中身と演出は stats.js）。はじめは、成績画面でえらんでいる期間で開く
 function openPlayer(key) {
-  const src = statsNow(), st = src.stats.find(x => x.key === key);
-  if (!st || !st.games) return;
-  const d = playerDetail(src.sessions, key);
-  const recent = d.games.slice(-12);
-  const sessName = x => (x.title || '無題の対局') + (x.t ? `（${fmtDate(x.t).slice(0, 10)}）` : '');
-  const fact = (label, value, sub) => h('div.pd-fact', null, h('span', null, label), h('b', null, value), sub ? h('small', null, sub) : null);
-  U.openSheet('player', [
-    h('h3', null, st.name),
-    h('div.pd-head', null,
-      h('div.pd-total', { class: cls(st.total) }, fmtPt1(st.total), h('small', null, 'pt')),
-      h('div.pd-range', null, rangeTitle(), st.carryPt ? ` ・ 繰越 ${fmtPt1(st.carryPt)} を含む` : '')),
-    h('div.pd-grid', null,
-      fact('試合', String(st.games), `${st.sessionCount}回の対局`),
-      fact('平均順位', st.avgRank.toFixed(2)),
-      fact('平均pt', fmtPt1(st.avgPt)),
-      fact('トップ率', pct(st.topRate)),
-      fact('連対率', pct(st.top2Rate)),
-      fact('ラス回避率', pct(1 - st.lastRate))),
-    distBar(st.rankCounts, st.games),
-    h('div.sheet-sec', null, 'ポイントの推移'),
-    U.chart([d.series], [st.name], { colors: ['#dcb766'], labels: false, area: true, height: 170, aria: `${st.name}さんのポイント推移`, empty: '2試合以上で推移が出ます' }),
-    h('div.sheet-sec', null, `最近の${recent.length}試合`),
-    h('div.pd-recent', { role: 'list' }, recent.map(g => h('span.rk', { role: 'listitem', class: 'r' + g.rank, title: `${fmtPt1(g.pt)}pt`, 'aria-label': `${g.rank}位 ${fmtPt1(g.pt)}ポイント` }, String(g.rank)))),
-    h('div.pd-facts', null,
-      fact('1試合の最高', fmtPt1(st.best)), fact('1試合の最低', fmtPt1(st.worst)),
-      d.topStreak > 1 ? fact('連続トップ', `${d.topStreak}回`) : null,
-      d.best && d.sessions.length > 1 ? fact('対局ごとの最高', fmtPt1(d.best.total), sessName(d.best)) : null,
-      d.worst && d.sessions.length > 1 ? fact('対局ごとの最低', fmtPt1(d.worst.total), sessName(d.worst)) : null),
-    handStats(src.sessions, key, fact),
-    d.opponents.length ? h('div.sheet-sec', null, '対戦成績（同じ卓で、どちらが上の順位だったか）') : null,
-    d.opponents.length ? h('div.h2h', null, d.opponents.map(o => {
-      const rate = (o.win + o.lose) ? o.win / (o.win + o.lose) : 0.5;
-      return h('div.h2h-row', null,
-        h('span.h2h-name', null, o.name),
-        h('span.h2h-rec', null, `${o.games}戦 ${o.win}勝${o.lose}敗${o.draw ? o.draw + '分' : ''}`),
-        h('span.h2h-bar', { role: 'img', 'aria-label': `勝率 ${pct(rate)}` }, h('i', { style: { width: (rate * 100).toFixed(1) + '%' } })),
-        h('b', { class: rate > 0.5 ? 'pos' : (rate < 0.5 ? 'neg' : '') }, pct(rate)));
-    })) : null,
-    h('div.sheet-actions', null, h('button.btn.primary', { type: 'button', onclick: U.closeSheet }, 'とじる'))
-  ]);
-}
-
-// 点棒モードで記録した試合から: アガリ率・放銃率・リーチ率・打点など
-function handStats(sessions, key, fact) {
-  const hs = tbPlayerStats(sessions, key);
-  if (!hs.games || !hs.hands) return null;
-  const r = (n, d) => (d ? pct(n / d) : '-'), avg = (sum, n) => (n ? fmtScore(Math.round(sum / n / 100) * 100) : '-');
-  return [
-    h('div.sheet-sec', null, `局の成績（点棒モード ${hs.games}試合・${hs.hands}局）`),
-    h('div.pd-grid', null,
-      fact('アガリ率', r(hs.agari, hs.hands), `${hs.agari}回`),
-      fact('放銃率', r(hs.houju, hs.hands), `${hs.houju}回`),
-      fact('リーチ率', r(hs.riichi, hs.hands), `${hs.riichi}回`),
-      fact('平均打点', avg(hs.winSum, hs.agari), 'アガリ1回あたり'),
-      fact('ツモ率', r(hs.tsumo, hs.agari), 'アガリのうち'),
-      fact('流局テンパイ', r(hs.tenpai, hs.draws), `${hs.draws}回の流局`)),
-    h('div.pd-facts', null,
-      hs.best ? fact('最高のアガリ', fmtScore(hs.best.pts), [hs.best.name, hs.best.t ? fmtDate(hs.best.t).slice(0, 10) : ''].filter(Boolean).join(' ・ ')) : null,
-      fact('平均の放銃', avg(hs.dealSum, hs.houju), hs.houju ? `${hs.houju}回` : 'なし'),
-      hs.yakuman ? fact('役満', `${hs.yakuman}回`, 'おめでとう') : null)
-  ];
+  MJStats.open({
+    key, periods: playerPeriods(statsSessions(), state.seasons, key), id: ui.range === 'season' ? shownSeason().id : ui.range,
+    carry: $('stats-carry').checked ? state.carry : [], hands: tbPlayerStats, date: t => fmtDate(t).slice(0, 10)
+  });
 }
 
 /* =========================================
